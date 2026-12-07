@@ -83,10 +83,15 @@ pub async fn chrome_connect(
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
-        driver.fullscreen_window().await?;
-        let rect = driver.get_window_rect().await?;
+        let (sw, sh): (i64, i64) = driver
+            .execute("return [screen.width, screen.height];", Vec::new())
+            .await?
+            .json()
+            .as_array()
+            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
+            .unwrap_or((1920, 1080));
         driver
-            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
+            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
             .await?;
     }
     return Ok(driver);
@@ -138,10 +143,15 @@ pub async fn chrome(
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
-        driver.fullscreen_window().await?;
-        let rect = driver.get_window_rect().await?;
+        let (sw, sh): (i64, i64) = driver
+            .execute("return [screen.width, screen.height];", Vec::new())
+            .await?
+            .json()
+            .as_array()
+            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
+            .unwrap_or((1920, 1080));
         driver
-            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
+            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
             .await?;
     }
     return Ok((driver, child.take().expect("NEVER")));
@@ -186,10 +196,15 @@ pub async fn edge_connect(
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
-        driver.fullscreen_window().await?;
-        let rect = driver.get_window_rect().await?;
+        let (sw, sh): (i64, i64) = driver
+            .execute("return [screen.width, screen.height];", Vec::new())
+            .await?
+            .json()
+            .as_array()
+            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
+            .unwrap_or((1920, 1080));
         driver
-            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
+            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
             .await?;
     }
     return Ok(driver);
@@ -241,10 +256,15 @@ pub async fn edge(
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
-        driver.fullscreen_window().await?;
-        let rect = driver.get_window_rect().await?;
+        let (sw, sh): (i64, i64) = driver
+            .execute("return [screen.width, screen.height];", Vec::new())
+            .await?
+            .json()
+            .as_array()
+            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
+            .unwrap_or((1920, 1080));
         driver
-            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
+            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
             .await?;
     }
     return Ok((driver, child.take().expect("NEVER")));
