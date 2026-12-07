@@ -45,6 +45,47 @@ impl Drop for DropChild {
 
 /* Function. */
 
+pub async fn chrome_connect(
+    port: u16,
+    headless: bool,
+    http_proxy: Option<String>,
+    socks5_proxy: Option<String>,
+) -> WebDriverResult<WebDriver> {
+    let mut options = DesiredCapabilities::chrome();
+    options.set_ignore_certificate_errors()?;
+    options.set_no_sandbox()?;
+    if headless {
+        options.set_headless()?;
+    }
+    if http_proxy.is_none() && socks5_proxy.is_none() {
+        options.set_proxy(WebProxy::Direct)?;
+    } else {
+        let proxy: WebProxy = WebProxy::Manual {
+            ftp_proxy: None,
+            http_proxy: http_proxy.clone(),
+            ssl_proxy: http_proxy.clone(),
+            socks_proxy: socks5_proxy.clone(),
+            socks_version: Some(5),
+            socks_username: None,
+            socks_password: None,
+            no_proxy: None,
+        };
+        options.set_proxy(proxy)?;
+    }
+    iceyee_logger::info!("打开浏览器");
+    iceyee_logger::info_object!(&options);
+    let url: String = format!("http://localhost:{port}");
+    let driver: WebDriver = WebDriver::new(&url, options).await?;
+    if !headless {
+        driver.fullscreen_window().await?;
+        let rect = driver.get_window_rect().await?;
+        driver
+            .set_window_rect(0, 0, rect.width as u32, (rect.height * 3 / 4) as u32)
+            .await?;
+    }
+    return Ok(driver);
+}
+
 /// 启动chrome浏览器，主要用于linux.
 pub async fn chrome(
     headless: bool,
