@@ -52,6 +52,12 @@ pub async fn chrome_connect(
     socks5_proxy: Option<String>,
 ) -> WebDriverResult<WebDriver> {
     let mut options = DesiredCapabilities::chrome();
+    options.add_arg(&format!(
+        "--user-agent=\
+        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
+        Random::next() % 0xFFFF
+    ))?;
     options.set_ignore_certificate_errors()?;
     options.set_no_sandbox()?;
     if headless {
@@ -80,7 +86,7 @@ pub async fn chrome_connect(
         driver.fullscreen_window().await?;
         let rect = driver.get_window_rect().await?;
         driver
-            .set_window_rect(0, 0, rect.width as u32, (rect.height * 3 / 4) as u32)
+            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
             .await?;
     }
     return Ok(driver);
@@ -101,6 +107,12 @@ pub async fn chrome(
     let mut child = DropChild::new(child);
     iceyee_time::sleep(3_000).await;
     let mut options = DesiredCapabilities::chrome();
+    options.add_arg(&format!(
+        "--user-agent=\
+        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
+        Random::next() % 0xFFFF
+    ))?;
     options.set_ignore_certificate_errors()?;
     options.set_no_sandbox()?;
     if headless {
@@ -129,10 +141,58 @@ pub async fn chrome(
         driver.fullscreen_window().await?;
         let rect = driver.get_window_rect().await?;
         driver
-            .set_window_rect(0, 0, rect.width as u32, (rect.height * 3 / 4) as u32)
+            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
             .await?;
     }
     return Ok((driver, child.take().expect("NEVER")));
+}
+
+/// 启动edge浏览器，主要用于windows.
+pub async fn edge_connect(
+    port: u16,
+    headless: bool,
+    http_proxy: Option<String>,
+    socks5_proxy: Option<String>,
+) -> WebDriverResult<WebDriver> {
+    let mut options = DesiredCapabilities::edge();
+    options.add_arg(&format!(
+        "--user-agent=\
+        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
+        Random::next() % 0xFFFF
+    ))?;
+    options.set_ignore_certificate_errors()?;
+    options.set_no_sandbox()?;
+    if headless {
+        options.set_headless()?;
+    }
+    if http_proxy.is_none() && socks5_proxy.is_none() {
+        options.set_proxy(WebProxy::Direct)?;
+    } else {
+        let proxy: WebProxy = WebProxy::Manual {
+            ftp_proxy: None,
+            http_proxy: http_proxy.clone(),
+            ssl_proxy: http_proxy.clone(),
+            socks_proxy: socks5_proxy.clone(),
+            socks_version: Some(5),
+            socks_username: None,
+            socks_password: None,
+            no_proxy: None,
+        };
+        options.set_proxy(proxy)?;
+    }
+    iceyee_logger::info!("打开浏览器");
+    iceyee_logger::info_object!(&options);
+    let url: String = format!("http://localhost:{port}");
+    let driver: WebDriver = WebDriver::new(&url, options).await?;
+    if !headless {
+        driver.fullscreen_window().await?;
+        let rect = driver.get_window_rect().await?;
+        driver
+            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
+            .await?;
+    }
+    return Ok(driver);
 }
 
 /// 启动edge浏览器，主要用于windows.
@@ -150,6 +210,12 @@ pub async fn edge(
     let mut child = DropChild::new(child);
     iceyee_time::sleep(3_000).await;
     let mut options = DesiredCapabilities::edge();
+    options.add_arg(&format!(
+        "--user-agent=\
+        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
+        Random::next() % 0xFFFF
+    ))?;
     options.set_ignore_certificate_errors()?;
     options.set_no_sandbox()?;
     if headless {
@@ -178,7 +244,7 @@ pub async fn edge(
         driver.fullscreen_window().await?;
         let rect = driver.get_window_rect().await?;
         driver
-            .set_window_rect(0, 0, rect.width as u32, (rect.height * 3 / 4) as u32)
+            .set_window_rect(0, 0, rect.width as u32 - 100, rect.height as u32 - 100)
             .await?;
     }
     return Ok((driver, child.take().expect("NEVER")));
