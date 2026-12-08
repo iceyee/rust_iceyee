@@ -837,12 +837,30 @@ pub struct HttpClient {
 
 impl HttpClient {
     pub fn new() -> Self {
-        return HttpClient {
+        let mut client = HttpClient {
             verbose: false,
             timeout: None,
             url: None,
             request: Request::default(),
         };
+        for (key, value) in [
+            ("Accept", "*/*"),
+            ("Accept-Encoding", "gzip"),
+            ("Accept-Language", "zh"),
+            ("Connection", "keep-alive"),
+            ("Content-Length", "0"),
+            ("X-Requested-With", "XMLHttpRequest"),
+        ] {
+            client
+                .request
+                .header
+                .insert(key.to_string(), value.to_string());
+        }
+        client.request.header.insert(
+            "User-Agent".to_string(),
+            format!("ICEYEE/1 {}", Random::next() % 0xFFFFFFFF),
+        );
+        return client;
     }
 
     pub fn set_verbose(mut self, v: bool) -> Self {
@@ -903,6 +921,11 @@ impl HttpClient {
         self.request
             .header
             .insert(key.to_string(), value.to_string());
+        return self;
+    }
+
+    pub fn remove_header(mut self, key: &str) -> Self {
+        self.request.header.remove(key);
         return self;
     }
 
@@ -1003,26 +1026,6 @@ impl HttpClient {
             return Err(iceyee_error::c!("连接失败"));
         }
         /* 2 请求头. */
-        for (key, value) in [
-            ("Accept", "*/*"),
-            ("Accept-Encoding", "gzip"),
-            ("Accept-Language", "zh"),
-            ("Connection", "keep-alive"),
-            ("Content-Length", "0"),
-            ("X-Requested-With", "XMLHttpRequest"),
-        ] {
-            if !self.request.header.contains_key(key) {
-                self.request
-                    .header
-                    .insert(key.to_string(), value.to_string());
-            }
-        }
-        if !self.request.header.contains_key("User-Agent") {
-            self.request.header.insert(
-                "User-Agent".to_string(),
-                format!("ICEYEE/1 {}", Random::next() % 0xFFFFFFFF),
-            );
-        }
         /* 3 写请求头. */
         let header: String = self.request.to_string();
         proxy.get_logger().push_str("\r\n---- Request ----\r\n");
