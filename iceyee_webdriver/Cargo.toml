@@ -6,7 +6,7 @@
 #                                                   
 [package]
 name = "iceyee_webdriver"
-version = "8.2.1"
+version = "8.3.0"
 edition = "2024"
 
 description = "web selenium."

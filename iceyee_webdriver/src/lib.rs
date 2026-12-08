@@ -14,6 +14,8 @@ use thirtyfour::common::capabilities::desiredcapabilities::Proxy as WebProxy;
 use thirtyfour::prelude::*;
 use tokio::io::AsyncWriteExt;
 
+static mut VERBOSE: bool = true;
+
 /* Enum. */
 
 /* Trait. */
@@ -44,6 +46,15 @@ impl Drop for DropChild {
 }
 
 /* Function. */
+
+pub fn set_verbose(v: bool) {
+    unsafe { VERBOSE = v };
+    return;
+}
+
+fn verbose() -> bool {
+    return unsafe { VERBOSE };
+}
 
 pub async fn chrome_connect(
     port: u16,
@@ -78,8 +89,10 @@ pub async fn chrome_connect(
         };
         options.set_proxy(proxy)?;
     }
-    iceyee_logger::info!("打开浏览器");
-    iceyee_logger::info_object!(&options);
+    if verbose() {
+        iceyee_logger::info!("打开浏览器");
+        iceyee_logger::info_object!(&options);
+    }
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
@@ -138,8 +151,10 @@ pub async fn chrome(
         };
         options.set_proxy(proxy)?;
     }
-    iceyee_logger::info!("打开浏览器");
-    iceyee_logger::info_object!(&options);
+    if verbose() {
+        iceyee_logger::info!("打开浏览器");
+        iceyee_logger::info_object!(&options);
+    }
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
@@ -191,8 +206,10 @@ pub async fn edge_connect(
         };
         options.set_proxy(proxy)?;
     }
-    iceyee_logger::info!("打开浏览器");
-    iceyee_logger::info_object!(&options);
+    if verbose() {
+        iceyee_logger::info!("打开浏览器");
+        iceyee_logger::info_object!(&options);
+    }
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
@@ -251,8 +268,10 @@ pub async fn edge(
         };
         options.set_proxy(proxy)?;
     }
-    iceyee_logger::info!("打开浏览器");
-    iceyee_logger::info_object!(&options);
+    if verbose() {
+        iceyee_logger::info!("打开浏览器");
+        iceyee_logger::info_object!(&options);
+    }
     let url: String = format!("http://localhost:{port}");
     let driver: WebDriver = WebDriver::new(&url, options).await?;
     if !headless {
@@ -278,22 +297,28 @@ pub async fn edge(
 ///   - false 当`current_url!=url`时返回
 /// - @param t 等待超时，单位:秒.
 pub async fn wait_url(driver: &WebDriver, url: &str, equal: bool, t: usize) -> WebDriverResult<()> {
-    iceyee_logger::info!("wait_url", url, t);
+    if verbose() {
+        iceyee_logger::info!("wait_url", url, t);
+    }
     let mut stdout = tokio::io::stdout();
     for x in 0..t {
         if x != 0 {
             iceyee_time::sleep(1_000).await;
         }
-        stdout.write_all(b"\r").await.expect("Stdout::write_all");
-        stdout
-            .write_all(x.to_string().as_bytes())
-            .await
-            .expect("Stdout::write_all");
-        stdout.flush().await.expect("Stdout::flush");
+        if verbose() {
+            stdout.write_all(b"\r").await.expect("Stdout::write_all");
+            stdout
+                .write_all(x.to_string().as_bytes())
+                .await
+                .expect("Stdout::write_all");
+            stdout.flush().await.expect("Stdout::flush");
+        }
         let current = driver.current_url().await?;
         if (current.as_str() == url && equal) || (current.as_str() != url && !equal) {
-            stdout.write_all(b"\r").await.expect("Stdout::write_all");
-            stdout.flush().await.expect("Stdout::flush");
+            if verbose() {
+                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout.flush().await.expect("Stdout::flush");
+            }
             return Ok(());
         }
     }
@@ -304,21 +329,27 @@ pub async fn wait_url(driver: &WebDriver, url: &str, equal: bool, t: usize) -> W
 ///
 /// - @param t 等待超时，单位:秒.
 pub async fn wait_ready(driver: &WebDriver, t: usize) -> WebDriverResult<()> {
-    iceyee_logger::info!("wait_ready", t);
+    if verbose() {
+        iceyee_logger::info!("wait_ready", t);
+    }
     let mut stdout = tokio::io::stdout();
     for x in 0..t {
         if x != 0 {
             iceyee_time::sleep(1_000).await;
         }
-        stdout.write_all(b"\r").await.expect("Stdout::write_all");
-        stdout
-            .write_all(x.to_string().as_bytes())
-            .await
-            .expect("Stdout::write_all");
-        stdout.flush().await.expect("Stdout::flush");
-        if driver.status().await?.ready {
+        if verbose() {
             stdout.write_all(b"\r").await.expect("Stdout::write_all");
+            stdout
+                .write_all(x.to_string().as_bytes())
+                .await
+                .expect("Stdout::write_all");
             stdout.flush().await.expect("Stdout::flush");
+        }
+        if driver.status().await?.ready {
+            if verbose() {
+                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout.flush().await.expect("Stdout::flush");
+            }
             return Ok(());
         }
     }
@@ -336,21 +367,27 @@ pub async fn wait_element(
     number: usize,
     t: usize,
 ) -> WebDriverResult<()> {
-    iceyee_logger::info!("wait_element", css, number, t);
+    if verbose() {
+        iceyee_logger::info!("wait_element", css, number, t);
+    }
     let mut stdout = tokio::io::stdout();
     for x in 0..t {
         if x != 0 {
             iceyee_time::sleep(1_000).await;
         }
-        stdout.write_all(b"\r").await.expect("Stdout::write_all");
-        stdout
-            .write_all(x.to_string().as_bytes())
-            .await
-            .expect("Stdout::write_all");
-        stdout.flush().await.expect("Stdout::flush");
-        if number <= driver.find_all(By::Css(css)).await?.len() {
+        if verbose() {
             stdout.write_all(b"\r").await.expect("Stdout::write_all");
+            stdout
+                .write_all(x.to_string().as_bytes())
+                .await
+                .expect("Stdout::write_all");
             stdout.flush().await.expect("Stdout::flush");
+        }
+        if number <= driver.find_all(By::Css(css)).await?.len() {
+            if verbose() {
+                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout.flush().await.expect("Stdout::flush");
+            }
             return Ok(());
         }
     }
@@ -382,7 +419,9 @@ pub async fn add_cookie(
     value: &str,
     domain: &str,
 ) -> WebDriverResult<()> {
-    iceyee_logger::info!("add_cookie", key, value, domain);
+    if verbose() {
+        iceyee_logger::info!("add_cookie", key, value, domain);
+    }
     let mut cookie = Cookie::new(key.to_string(), value.to_string());
     cookie.set_domain(domain.to_string());
     cookie.set_path("/");
@@ -395,7 +434,9 @@ pub async fn add_cookie(
 /// - @param cookie 格式同http请求头的cookie.
 /// - @param domain
 pub async fn set_cookie(driver: &WebDriver, cookie: &str, domain: &str) -> WebDriverResult<()> {
-    iceyee_logger::info!("set_cookie", cookie, domain);
+    if verbose() {
+        iceyee_logger::info!("set_cookie", cookie, domain);
+    }
     driver.delete_all_cookies().await?;
     for x in cookie.split(";") {
         let mut y = x.splitn(2, "=");
