@@ -25,8 +25,8 @@ pub async fn test_httpclient_no_proxy() {
     let url: &str = "http://www.baidu.com/";
     let url: &str = "https://www.baidu.com/";
     let url: &str = "https://www.c5game.com/";
-    let url: &str = "http://ip-api.com/json/";
     let url: &str = "https://buff.163.com/";
+    let url: &str = "https://ifconfig.me/";
     // println!("{}", HttpClient::get_expect_string(true, url, "").await);
     let _ = HttpClient::new()
         .set_verbose(true)

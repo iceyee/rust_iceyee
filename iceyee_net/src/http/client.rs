@@ -1009,7 +1009,6 @@ impl HttpClient {
             ("Accept-Language", "zh"),
             ("Connection", "keep-alive"),
             ("Content-Length", "0"),
-            ("User-Agent", "ICEYEE/1"),
             ("X-Requested-With", "XMLHttpRequest"),
         ] {
             if !self.request.header.contains_key(key) {
@@ -1017,6 +1016,12 @@ impl HttpClient {
                     .header
                     .insert(key.to_string(), value.to_string());
             }
+        }
+        if !self.request.header.contains_key("User-Agent") {
+            self.request.header.insert(
+                "User-Agent".to_string(),
+                format!("ICEYEE/1 {}", Random::next() % 0xFFFFFFFF),
+            );
         }
         /* 3 写请求头. */
         let header: String = self.request.to_string();
