@@ -9,6 +9,7 @@
 
 pub mod http;
 pub mod smtp;
+pub mod ss;
 
 /* Use. */
 
@@ -19,3 +20,23 @@ pub mod smtp;
 /* Struct. */
 
 /* Function. */
+
+/// 等待端口可用 (能建立 TCP 连接).
+///
+/// - @param port 端口
+/// - @return
+///   - true 端口可用
+///   - false 等待超时 (最长 60 秒, 每 500 毫秒探测一次)
+pub async fn wait_port(port: u16) -> bool {
+    for _ in 0..120 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            return true;
+        }
+        iceyee_time::sleep(500).await;
+    }
+    return false;
+}
+

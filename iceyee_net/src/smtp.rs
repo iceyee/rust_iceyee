@@ -9,12 +9,12 @@
 
 /* Use. */
 
-use lettre::AsyncTransport;
-use lettre::Tokio1Executor;
 use lettre::address::Address;
 use lettre::message::Message;
-use lettre::transport::smtp::AsyncSmtpTransport;
 use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::AsyncSmtpTransport;
+use lettre::AsyncTransport;
+use lettre::Tokio1Executor;
 
 /* Enum. */
 
