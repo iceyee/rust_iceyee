@@ -23,21 +23,19 @@ static mut VERBOSE: bool = true;
 /* Struct. */
 
 /// 子进程的RAII包装, drop时自动kill并回收, 避免僵尸进程.
-struct DropChild(Option<Child>);
+pub struct DropChild(Option<Child>);
 
 impl DropChild {
     fn new(child: Child) -> Self {
         return DropChild(Some(child));
     }
 
-    /// 取出子进程句柄, 之后由调用者负责其生命周期.
-    fn take(&mut self) -> Option<Child> {
-        return self.0.take();
+    /// 立即结束子进程并回收, 效果等同于提前 drop.
+    pub fn kill(mut self) {
+        self.terminate();
     }
-}
 
-impl Drop for DropChild {
-    fn drop(&mut self) {
+    fn terminate(&mut self) {
         if let Some(mut child) = self.0.take() {
             child.kill().ok();
             child.wait().ok();
@@ -45,8 +43,15 @@ impl Drop for DropChild {
     }
 }
 
+impl Drop for DropChild {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
 /* Function. */
 
+/// verbose.
 pub fn set_verbose(v: bool) {
     unsafe { VERBOSE = v };
     return;
@@ -56,138 +61,65 @@ fn verbose() -> bool {
     return unsafe { VERBOSE };
 }
 
-pub async fn chrome_connect(
+/// 随机挑一个当前空闲的端口, 最多尝试 10 次.
+fn pick_free_port() -> u16 {
+    for _ in 0..10 {
+        let port: u16 = (Random::next() % 0x7FFF) as u16 + 0xFFF;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("pick_free_port: 连续 10 次随机端口都被占用");
+}
+
+/// 启动 webdriver 子进程.
+///
+/// - @param port
+///   - None: 随机挑选端口
+///   - Some: 使用指定端口
+/// - @return $0 子进程的 RAII 守卫, drop 时自动 kill 并回收
+/// - @return $1 实际监听的端口
+pub fn start_webdriver(port: Option<u16>) -> (DropChild, u16) {
+    let port: u16 = match port {
+        Some(p) => p,
+        None => pick_free_port(),
+    };
+    let child = std::process::Command::new("webdriver")
+        .arg("--log-level=WARNING")
+        .arg(format!("--port={}", port))
+        .spawn()
+        .expect("start webdriver");
+    return (DropChild::new(child), port);
+}
+
+/// 打开浏览器.
+///
+/// - Linux 下使用 Chrome, Windows 下使用 Edge (编译期选择).
+/// - @param port webdriver 监听端口 (先用 `start_webdriver` 启动, 或连接已有服务)
+/// - @param headless 是否使用无头模式
+/// - @param http_proxy 形如 `http://127.0.0.1:1081`
+/// - @param socks5_proxy 形如 `socks5://127.0.0.1:1082`
+/// - @return WebDriver 实例
+pub async fn open_browser(
     port: u16,
     headless: bool,
-    http_proxy: Option<String>,
-    socks5_proxy: Option<String>,
+    http_proxy: Option<&str>,
+    socks5_proxy: Option<&str>,
 ) -> WebDriverResult<WebDriver> {
+    let http_proxy = http_proxy.map(|x| x.to_string());
+    let socks5_proxy = socks5_proxy.map(|x| x.to_string());
+    #[cfg(unix)]
     let mut options = DesiredCapabilities::chrome();
-    options.add_arg(&format!(
-        "--user-agent=\
-        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
-        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
-        Random::next() % 0xFFFF
-    ))?;
-    options.set_ignore_certificate_errors()?;
-    options.set_no_sandbox()?;
-    if headless {
-        options.set_headless()?;
-    }
-    if http_proxy.is_none() && socks5_proxy.is_none() {
-        options.set_proxy(WebProxy::Direct)?;
-    } else {
-        let proxy: WebProxy = WebProxy::Manual {
-            ftp_proxy: None,
-            http_proxy: http_proxy.clone(),
-            ssl_proxy: http_proxy.clone(),
-            socks_proxy: socks5_proxy.clone(),
-            socks_version: Some(5),
-            socks_username: None,
-            socks_password: None,
-            no_proxy: None,
-        };
-        options.set_proxy(proxy)?;
-    }
-    if verbose() {
-        iceyee_logger::info!("打开浏览器");
-        iceyee_logger::info_object!(&options);
-    }
-    let url: String = format!("http://localhost:{port}");
-    let driver: WebDriver = WebDriver::new(&url, options).await?;
-    if !headless {
-        let (sw, sh): (i64, i64) = driver
-            .execute("return [screen.width, screen.height];", Vec::new())
-            .await?
-            .json()
-            .as_array()
-            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
-            .unwrap_or((1920, 1080));
-        driver
-            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
-            .await?;
-    }
-    return Ok(driver);
-}
-
-/// 启动chrome浏览器，主要用于linux.
-pub async fn chrome(
-    headless: bool,
-    http_proxy: Option<String>,
-    socks5_proxy: Option<String>,
-) -> WebDriverResult<(WebDriver, Child)> {
-    let port = Random::next() % 0x7FFF + 0xFFF;
-    let child = std::process::Command::new("chromium.chromedriver")
-        .arg("--log-level=WARNING")
-        .arg("--port=".to_string() + port.to_string().as_str())
-        .spawn()
-        .expect("start chromium.chromedriver");
-    let mut child = DropChild::new(child);
-    iceyee_time::sleep(3_000).await;
-    let mut options = DesiredCapabilities::chrome();
-    options.add_arg(&format!(
-        "--user-agent=\
-        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
-        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
-        Random::next() % 0xFFFF
-    ))?;
-    options.set_ignore_certificate_errors()?;
-    options.set_no_sandbox()?;
-    if headless {
-        options.set_headless()?;
-    }
-    if http_proxy.is_none() && socks5_proxy.is_none() {
-        options.set_proxy(WebProxy::Direct)?;
-    } else {
-        let proxy: WebProxy = WebProxy::Manual {
-            ftp_proxy: None,
-            http_proxy: http_proxy.clone(),
-            ssl_proxy: http_proxy.clone(),
-            socks_proxy: socks5_proxy.clone(),
-            socks_version: Some(5),
-            socks_username: None,
-            socks_password: None,
-            no_proxy: None,
-        };
-        options.set_proxy(proxy)?;
-    }
-    if verbose() {
-        iceyee_logger::info!("打开浏览器");
-        iceyee_logger::info_object!(&options);
-    }
-    let url: String = format!("http://localhost:{port}");
-    let driver: WebDriver = WebDriver::new(&url, options).await?;
-    if !headless {
-        let (sw, sh): (i64, i64) = driver
-            .execute("return [screen.width, screen.height];", Vec::new())
-            .await?
-            .json()
-            .as_array()
-            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
-            .unwrap_or((1920, 1080));
-        driver
-            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
-            .await?;
-    }
-    return Ok((driver, child.take().expect("NEVER")));
-}
-
-/// 启动edge浏览器，主要用于windows.
-pub async fn edge_connect(
-    port: u16,
-    headless: bool,
-    http_proxy: Option<String>,
-    socks5_proxy: Option<String>,
-) -> WebDriverResult<WebDriver> {
+    #[cfg(windows)]
     let mut options = DesiredCapabilities::edge();
+    options.set_ignore_certificate_errors()?;
+    options.set_no_sandbox()?;
     options.add_arg(&format!(
         "--user-agent=\
         Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
         Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
-        Random::next() % 0xFFFF
+        Random::next() % 0xFFFFFFFF
     ))?;
-    options.set_ignore_certificate_errors()?;
-    options.set_no_sandbox()?;
     if headless {
         options.set_headless()?;
     }
@@ -210,83 +142,39 @@ pub async fn edge_connect(
         iceyee_logger::info!("打开浏览器");
         iceyee_logger::info_object!(&options);
     }
+    let caps: Capabilities = options.into();
     let url: String = format!("http://localhost:{port}");
-    let driver: WebDriver = WebDriver::new(&url, options).await?;
-    if !headless {
-        let (sw, sh): (i64, i64) = driver
-            .execute("return [screen.width, screen.height];", Vec::new())
-            .await?
-            .json()
-            .as_array()
-            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
-            .unwrap_or((1920, 1080));
-        driver
-            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
-            .await?;
+    // webdriver 可能刚启动尚未监听, 重试至多约 10 秒
+    let mut last: Option<WebDriverError> = None;
+    for x in 0..20 {
+        if x != 0 {
+            iceyee_time::sleep(500).await;
+        }
+        match WebDriver::new(&url, caps.clone()).await {
+            Ok(driver) => {
+                if !headless {
+                    let (sw, sh): (i64, i64) = driver
+                        .execute("return [screen.width, screen.height];", Vec::new())
+                        .await?
+                        .json()
+                        .as_array()
+                        .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
+                        .unwrap_or((1920, 1080));
+                    driver
+                        .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
+                        .await?;
+                }
+                return Ok(driver);
+            }
+            Err(e) => {
+                if verbose() {
+                    iceyee_logger::info!("等待 webdriver 就绪", e.to_string());
+                }
+                last = Some(e);
+            }
+        }
     }
-    return Ok(driver);
-}
-
-/// 启动edge浏览器，主要用于windows.
-pub async fn edge(
-    headless: bool,
-    http_proxy: Option<String>,
-    socks5_proxy: Option<String>,
-) -> WebDriverResult<(WebDriver, Child)> {
-    let port: u64 = Random::next() % 0x7FFF + 0xFFF;
-    let child = std::process::Command::new("msedgedriver")
-        .arg("--log-level=WARNING")
-        .arg("--port=".to_string() + port.to_string().as_str())
-        .spawn()
-        .expect("start msedgedriver");
-    let mut child = DropChild::new(child);
-    iceyee_time::sleep(3_000).await;
-    let mut options = DesiredCapabilities::edge();
-    options.add_arg(&format!(
-        "--user-agent=\
-        Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
-        Chrome/158.0.0.0 Safari/537.36 iceyee/{}",
-        Random::next() % 0xFFFF
-    ))?;
-    options.set_ignore_certificate_errors()?;
-    options.set_no_sandbox()?;
-    if headless {
-        options.set_headless()?;
-    }
-    if http_proxy.is_none() && socks5_proxy.is_none() {
-        options.set_proxy(WebProxy::Direct)?;
-    } else {
-        let proxy: WebProxy = WebProxy::Manual {
-            ftp_proxy: None,
-            http_proxy: http_proxy.clone(),
-            ssl_proxy: http_proxy.clone(),
-            socks_proxy: socks5_proxy.clone(),
-            socks_version: Some(5),
-            socks_username: None,
-            socks_password: None,
-            no_proxy: None,
-        };
-        options.set_proxy(proxy)?;
-    }
-    if verbose() {
-        iceyee_logger::info!("打开浏览器");
-        iceyee_logger::info_object!(&options);
-    }
-    let url: String = format!("http://localhost:{port}");
-    let driver: WebDriver = WebDriver::new(&url, options).await?;
-    if !headless {
-        let (sw, sh): (i64, i64) = driver
-            .execute("return [screen.width, screen.height];", Vec::new())
-            .await?
-            .json()
-            .as_array()
-            .map(|x| (x[0].as_i64().unwrap_or(1920), x[1].as_i64().unwrap_or(1080)))
-            .unwrap_or((1920, 1080));
-        driver
-            .set_window_rect(0, 0, sw as u32 - 100, sh as u32 - 200)
-            .await?;
-    }
-    return Ok((driver, child.take().expect("NEVER")));
+    return Err(last.expect("NEVER"));
 }
 
 /// 等待URL变化.
@@ -301,14 +189,13 @@ pub async fn wait_url(driver: &WebDriver, url: &str, equal: bool, t: usize) -> W
         iceyee_logger::info!("wait_url", url, t);
     }
     let mut stdout = tokio::io::stdout();
-    for x in 0..t {
+    for x in 0..(t * 2) {
         if x != 0 {
-            iceyee_time::sleep(1_000).await;
+            iceyee_time::sleep(500).await;
         }
         if verbose() {
-            stdout.write_all(b"\r").await.expect("Stdout::write_all");
             stdout
-                .write_all(x.to_string().as_bytes())
+                .write_all(format!("\r{x}    ").as_bytes())
                 .await
                 .expect("Stdout::write_all");
             stdout.flush().await.expect("Stdout::flush");
@@ -316,7 +203,10 @@ pub async fn wait_url(driver: &WebDriver, url: &str, equal: bool, t: usize) -> W
         let current = driver.current_url().await?;
         if (current.as_str() == url && equal) || (current.as_str() != url && !equal) {
             if verbose() {
-                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout
+                    .write_all(b"\r    ")
+                    .await
+                    .expect("Stdout::write_all");
                 stdout.flush().await.expect("Stdout::flush");
             }
             return Ok(());
@@ -333,21 +223,23 @@ pub async fn wait_ready(driver: &WebDriver, t: usize) -> WebDriverResult<()> {
         iceyee_logger::info!("wait_ready", t);
     }
     let mut stdout = tokio::io::stdout();
-    for x in 0..t {
+    for x in 0..(t * 2) {
         if x != 0 {
-            iceyee_time::sleep(1_000).await;
+            iceyee_time::sleep(500).await;
         }
         if verbose() {
-            stdout.write_all(b"\r").await.expect("Stdout::write_all");
             stdout
-                .write_all(x.to_string().as_bytes())
+                .write_all(format!("\r{x}    ").as_bytes())
                 .await
                 .expect("Stdout::write_all");
             stdout.flush().await.expect("Stdout::flush");
         }
         if driver.status().await?.ready {
             if verbose() {
-                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout
+                    .write_all(b"\r    ")
+                    .await
+                    .expect("Stdout::write_all");
                 stdout.flush().await.expect("Stdout::flush");
             }
             return Ok(());
@@ -371,21 +263,23 @@ pub async fn wait_element(
         iceyee_logger::info!("wait_element", css, number, t);
     }
     let mut stdout = tokio::io::stdout();
-    for x in 0..t {
+    for x in 0..(t * 2) {
         if x != 0 {
-            iceyee_time::sleep(1_000).await;
+            iceyee_time::sleep(500).await;
         }
         if verbose() {
-            stdout.write_all(b"\r").await.expect("Stdout::write_all");
             stdout
-                .write_all(x.to_string().as_bytes())
+                .write_all(format!("\r{x}    ").as_bytes())
                 .await
                 .expect("Stdout::write_all");
             stdout.flush().await.expect("Stdout::flush");
         }
         if number <= driver.find_all(By::Css(css)).await?.len() {
             if verbose() {
-                stdout.write_all(b"\r").await.expect("Stdout::write_all");
+                stdout
+                    .write_all(b"\r    ")
+                    .await
+                    .expect("Stdout::write_all");
                 stdout.flush().await.expect("Stdout::flush");
             }
             return Ok(());
@@ -397,6 +291,18 @@ pub async fn wait_element(
 /// 判断css选择器匹配的元素是否存在.
 pub async fn has_element(driver: &WebDriver, css: &str) -> WebDriverResult<bool> {
     return Ok(!driver.find_all(By::Css(css)).await?.is_empty());
+}
+
+/// 点击元素.
+///
+/// - @param css css选择器.
+pub async fn click_element(driver: &WebDriver, css: &str) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("click_element", css);
+    }
+    let js = format!("document.querySelector('{}').click();", css);
+    driver.execute(js, vec![]).await?;
+    return Ok(());
 }
 
 /// 使用css选择器取得单个元素.

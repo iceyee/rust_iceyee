@@ -6,7 +6,7 @@
 #                                                   
 [package]
 name = "iceyee_webdriver"
-version = "8.3.0"
+version = "9.0.0"
 edition = "2024"
 
 description = "web selenium."
@@ -21,5 +21,5 @@ iceyee_logger = "13"
 iceyee_random = "13" 
 iceyee_time = "13" 
 serde_json = "1.0" 
-thirtyfour = "0.37"
+thirtyfour = "0.38"
 tokio = { version = "1", features = ["full"] } 
