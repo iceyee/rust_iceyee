@@ -398,9 +398,10 @@ impl R {
         response.status_code = status.clone().into();
         response.status = status.default_string();
         response.body = status.clone().to_string().as_bytes().to_vec();
-        response
-            .header
-            .insert("Content-Type".to_string(), vec!["text/plain".to_string()]);
+        response.header.insert(
+            "Content-Type".to_string(),
+            vec!["text/plain; charset=utf-8".to_string()],
+        );
         match status {
             Status::Created(link)
             | Status::MovedPermanently(link)
