@@ -227,14 +227,10 @@ pub async fn wait_ready(driver: &WebDriver, t: usize) -> WebDriverResult<()> {
         if x != 0 {
             iceyee_time::sleep(500).await;
         }
-        if verbose() {
-            stdout
-                .write_all(format!("\r{x}    ").as_bytes())
-                .await
-                .expect("Stdout::write_all");
-            stdout.flush().await.expect("Stdout::flush");
-        }
-        if driver.status().await?.ready {
+        let state = driver
+            .execute("return document.readyState;", Vec::new())
+            .await?;
+        if state.json().as_str() == Some("complete") {
             if verbose() {
                 stdout
                     .write_all(b"\r    ")
@@ -244,8 +240,17 @@ pub async fn wait_ready(driver: &WebDriver, t: usize) -> WebDriverResult<()> {
             }
             return Ok(());
         }
+        if verbose() {
+            stdout
+                .write_all(format!("\r{x}    ").as_bytes())
+                .await
+                .expect("Stdout::write_all");
+            stdout.flush().await.expect("Stdout::flush");
+        }
     }
-    return Err(WebDriverError::Timeout("".to_string()));
+    return Err(WebDriverError::Timeout(
+        "等待 document.readyState=complete 超时".to_string(),
+    ));
 }
 
 /// 等待元素出现.
