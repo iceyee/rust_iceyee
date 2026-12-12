@@ -4,17 +4,18 @@
 // *  Git: https://github.com/iceyee                *
 // **************************************************
 //
-// Use.
+
+/* Use. */
 
 use iceyee_logger::Level;
 
-// Enum.
+/* Enum. */
 
-// Trait.
+/* Trait. */
 
-// Struct.
+/* Struct. */
 
-// Function.
+/* Function. */
 
 pub async fn init_none() {
     iceyee_logger::init(Some(Level::Debug), None, None).await;

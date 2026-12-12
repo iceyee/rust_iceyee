@@ -14,11 +14,14 @@
 //!
 //! # Example
 //!
-//! ```
-//! iceyee_logger::debug!(0, "hello world debug.", "second", "third", "fourth");
-//! iceyee_logger::info!(1, "hello world debug.", "second", "third", "fourth");
-//! iceyee_logger::warn!(2, "hello world debug.", "second", "third", "fourth");
-//! iceyee_logger::error!(3, "hello world debug.", "second", "third", "fourth");
+//! ```no_run
+//! #[tokio::main]
+//! async fn main() {
+//!     iceyee_logger::debug!(0, "hello world debug.", "second", "third", "fourth");
+//!     iceyee_logger::info!(1, "hello world debug.", "second", "third", "fourth");
+//!     iceyee_logger::warn!(2, "hello world debug.", "second", "third", "fourth");
+//!     iceyee_logger::error!(3, "hello world debug.", "second", "third", "fourth");
+//! }
 //! ```
 //!
 //! # Output
@@ -59,10 +62,10 @@ use tokio::sync::Mutex as TokioMutex;
 static mut TIMER: Option<Timer> = None;
 static mut TIME_1: String = String::new();
 static mut TIME_2: String = String::new();
-static mut TIME: AtomicPtr<String> = AtomicPtr::new(&raw mut TIME_1);
 static mut LEVEL: usize = 0;
 static mut PROJECT_NAME: Option<String> = None;
 static mut TARGET_DIRECTORY: Option<String> = None;
+static TIME: AtomicPtr<String> = AtomicPtr::new(&raw mut TIME_1);
 static WARN_FILE: TokioMutex<Option<File>> = TokioMutex::const_new(None);
 static ERROR_FILE: TokioMutex<Option<File>> = TokioMutex::const_new(None);
 
@@ -76,24 +79,16 @@ fn g_timer() -> &'static mut Timer {
     };
 }
 
-fn g_time_1() -> &'static mut String {
-    return unsafe { (&raw mut TIME_1).as_mut().expect("NEVER") };
-}
-
-fn g_time_2() -> &'static mut String {
-    return unsafe { (&raw mut TIME_2).as_mut().expect("NEVER") };
-}
-
-fn g_level() -> &'static mut usize {
-    return unsafe { (&raw mut LEVEL).as_mut().expect("NEVER") };
-}
-
-fn g_project_name() -> &'static mut Option<String> {
-    return unsafe { (&raw mut PROJECT_NAME).as_mut().expect("NEVER") };
-}
-
-fn g_target_directory() -> &'static mut Option<String> {
-    return unsafe { (&raw mut TARGET_DIRECTORY).as_mut().expect("NEVER") };
+/// 获取可变静态变量的引用.
+///
+/// `global!(TIME_1)`等价于
+/// `unsafe { (&raw mut TIME_1).as_mut().expect("NEVER") }`.
+///
+/// 调用者必须自行保证同一时刻不存在别名引用或数据竞争.
+macro_rules! global {
+    ($name:ident) => {{
+        unsafe { (&raw mut $name).as_mut().expect("NEVER") }
+    }};
 }
 
 /* Enum. */
@@ -182,7 +177,6 @@ impl Schedule1 for Logger {
         100
     }
 
-    #[allow(static_mut_refs)]
     fn perform1<'a, 'b>(
         &'a self,
         _stop: Arc<AtomicBool>,
@@ -192,18 +186,17 @@ impl Schedule1 for Logger {
     {
         return Box::pin(async {
             static mut SWITCH: bool = true;
-            unsafe {
+            let switch: bool = unsafe {
                 SWITCH = !SWITCH;
-                if SWITCH {
-                    let time_1 = g_time_1();
-                    *time_1 = DateTime::new().to_string();
-                    TIME.store(time_1, SeqCst);
-                } else {
-                    let time_2 = g_time_2();
-                    *time_2 = DateTime::new().to_string();
-                    TIME.store(time_2, SeqCst);
-                }
+                SWITCH
             };
+            if switch {
+                *global!(TIME_1) = DateTime::new().to_string();
+                TIME.store(global!(TIME_1), SeqCst);
+            } else {
+                *global!(TIME_2) = DateTime::new().to_string();
+                TIME.store(global!(TIME_2), SeqCst);
+            }
             return true;
         });
     }
@@ -223,13 +216,14 @@ impl Schedule2 for Logger {
         'a: 'b,
     {
         return Box::pin(async {
-            let project_name: Option<String> = g_project_name().clone();
+            let project_name: Option<String> = global!(PROJECT_NAME).clone();
             if project_name.is_none() {
                 return true;
             }
             let project_name: String = project_name.as_ref().expect("NEVER").clone();
-            let target_directory: String =
-                g_target_directory().clone().unwrap_or_else(default_target);
+            let target_directory: String = global!(TARGET_DIRECTORY)
+                .clone()
+                .unwrap_or_else(default_target);
             let path: String = target_directory.clone() + "/" + &project_name;
             /* 刷新缓存, 然后关闭文件. */
             let mut warn_file = WARN_FILE.lock().await;
@@ -252,7 +246,7 @@ impl Schedule2 for Logger {
                     .expect("File::flush");
             }
             *error_file = None;
-            // 重命名.
+            /* 重命名. */
             let t: i64 = iceyee_time::now() - 1_000 * 60 * 60 * 1;
             let datetime: DateTime = DateTime::from((t, None));
             let date: String = format!(
@@ -302,13 +296,14 @@ impl Schedule3 for Logger {
         'a: 'b,
     {
         return Box::pin(async {
-            let project_name: Option<String> = g_project_name().clone();
+            let project_name: Option<String> = global!(PROJECT_NAME).clone();
             if project_name.is_none() {
                 return true;
             }
             let project_name: String = project_name.as_ref().expect("NEVER").clone();
-            let target_directory: String =
-                g_target_directory().clone().unwrap_or_else(default_target);
+            let target_directory: String = global!(TARGET_DIRECTORY)
+                .clone()
+                .unwrap_or_else(default_target);
             let path: String = target_directory.clone() + "/" + &project_name;
             let mut dirs = tokio::fs::read_dir(&path).await.expect("fs::read_dir");
             /* 删除两个月前的文件. */
@@ -412,17 +407,13 @@ impl Logger {
         project_name: Option<&str>,
         target_directory: Option<&str>,
     ) {
-        unsafe {
-            if (&raw const TIMER).as_ref().expect("NEVER").is_none() {
-                TIMER = Some(Timer::new());
-            }
-        }
+        *global!(TIMER) = Some(Timer::new());
         let timer = g_timer();
         timer.stop_and_wait().await;
         timer.start().await;
-        *g_level() = level.unwrap_or_else(|| Level::default()).to_usize();
-        *g_project_name() = project_name.map(|x| x.to_string());
-        *g_target_directory() = target_directory.map(|x| x.to_string());
+        *global!(LEVEL) = level.unwrap_or_else(|| Level::default()).to_usize();
+        *global!(PROJECT_NAME) = project_name.map(|x| x.to_string());
+        *global!(TARGET_DIRECTORY) = target_directory.map(|x| x.to_string());
         *WARN_FILE.lock().await = None;
         *ERROR_FILE.lock().await = None;
         /* 打开文件. */
@@ -445,11 +436,13 @@ impl Logger {
 
     /* 创建目录文件. */
     async fn create_file() -> (Option<File>, Option<File>) {
-        if g_project_name().is_none() {
+        if global!(PROJECT_NAME).is_none() {
             return (None, None);
         }
-        let project_name: String = g_project_name().clone().expect("NEVER");
-        let target_directory: String = g_target_directory().clone().unwrap_or_else(default_target);
+        let project_name: String = global!(PROJECT_NAME).clone().expect("NEVER");
+        let target_directory: String = global!(TARGET_DIRECTORY)
+            .clone()
+            .unwrap_or_else(default_target);
         let path: String = target_directory.clone() + "/" + &project_name;
         tokio::fs::create_dir_all(&path).await.ok();
         let warn_file: String = path.clone() + "/" + &project_name + "_warn.log";
@@ -469,9 +462,8 @@ impl Logger {
         return (Some(warn_file), Some(error_file));
     }
 
-    #[allow(static_mut_refs)]
     pub async fn print(level: Level, message: &str) {
-        if level.to_usize() < *g_level() {
+        if level.to_usize() < *global!(LEVEL) {
             return;
         }
         static STDOUT: TokioMutex<Option<Stdout>> = TokioMutex::const_new(None);
@@ -564,7 +556,7 @@ pub fn default_target() -> String {
 }
 
 /// 用户主目录.
-pub fn home_dir() -> String {
+fn home_dir() -> String {
     #[cfg(target_os = "linux")]
     {
         return std::env::var("HOME").expect("std::env::var('HOME')");
