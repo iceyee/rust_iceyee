@@ -7,9 +7,6 @@
 
 /* Use. */
 
-use thirtyfour::error::WebDriverResult;
-use thirtyfour::WebDriver;
-
 /* Enum. */
 
 /* Trait. */
@@ -24,7 +21,11 @@ pub async fn test_1() {
     let driver = iceyee_webdriver::open_browser(port, false, None, Some("localhost:1082"))
         .await
         .expect("");
+    iceyee_webdriver::set_rect_default(&driver).await.ok();
     driver.goto("https://steamcommunity.com/").await.ok();
+    iceyee_webdriver::click_element(&driver, "#global_actions .global_action_link", 0)
+        .await
+        .ok();
     tokio::signal::ctrl_c().await.ok();
     driver.quit().await.ok();
     return;
