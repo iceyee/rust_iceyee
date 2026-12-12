@@ -48,3 +48,26 @@ pub fn test_random() {
     }
     return;
 }
+
+#[test]
+pub fn test_next_range() {
+    println!("测试区间随机数始终位于[start, end)内.");
+    Random::set_seed(0xFFFF);
+    for _ in 0..10000 {
+        let number: u64 = Random::next_range(10..20);
+        assert!((10..20).contains(&number));
+    }
+    println!("测试只含一个元素的区间, 以及接近u64::MAX时不会溢出.");
+    assert_eq!(Random::next_range(7..8), 7);
+    assert_eq!(
+        Random::next_range((u64::MAX - 1)..u64::MAX),
+        u64::MAX - 1
+    );
+    return;
+}
+
+#[test]
+#[should_panic(expected = "随机数区间不能为空")]
+pub fn test_next_range_empty() {
+    Random::next_range(7..7);
+}

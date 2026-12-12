@@ -4,11 +4,13 @@
 // *  Git: https://github.com/iceyee                *
 // **************************************************
 //
+
 #![allow(clippy::needless_return)]
 
 /* Use. */
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -36,6 +38,9 @@ const DEFAULT_SEED: u64 = 0x2545_F491_4F6C_DD1D;
 ///
 /// 内部状态是一个64位计数器, 每取一次递增一个黄金分割常数, 因此周期是2^64;
 /// 对外输出再把状态过一遍splitmix64混淆函数, 保证雪崩效应与低位质量.
+///
+/// 这是面向一般业务随机数、随机端口和测试数据的伪随机数生成器, 不是密码学安全随机数.
+/// 不要用它生成密码、令牌、密钥或需要抵抗预测的Session ID.
 pub struct Random;
 
 impl Random {
@@ -78,6 +83,18 @@ impl Random {
             return 0;
         }
         return Self::next() % max;
+    }
+
+    /// 下一个区间内的随机数.
+    ///
+    /// 返回[range.start, range.end)中的随机数.
+    ///
+    /// # Panics
+    ///
+    /// range为空时panic.
+    pub fn next_range(range: Range<u64>) -> u64 {
+        assert!(range.start < range.end, "随机数区间不能为空");
+        return range.start + Self::next_less_than(range.end - range.start);
     }
 }
 
