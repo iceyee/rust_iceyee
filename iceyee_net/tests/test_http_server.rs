@@ -158,7 +158,7 @@ pub async fn test_first_work() {
         .send(Some(proxy.clone()))
         .await
         .expect("HttpClient::send");
-    HttpClient::new()
+    let (error_response, _) = HttpClient::new()
         .set_verbose(false)
         .set_url("http://localhost:10877/error")
         .expect("NEVER")
@@ -166,6 +166,11 @@ pub async fn test_first_work() {
         .send(Some(proxy.clone()))
         .await
         .expect("HttpClient::send");
+    assert_eq!(error_response.status_code, 500);
+    let error_body = String::from_utf8(error_response.body).expect("NEVER");
+    assert!(error_body.contains("Internal Server Error"));
+    assert!(!error_body.contains("100%触发异常"));
+    assert!(!error_body.contains("backtrace"));
     HttpClient::new()
         .set_verbose(false)
         .set_url("http://localhost:10877/json")

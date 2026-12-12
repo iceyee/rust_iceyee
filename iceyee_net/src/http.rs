@@ -11,6 +11,7 @@ pub mod client;
 pub mod server;
 
 use iceyee_encoder::UrlEncoder;
+use iceyee_error::CString;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::io::AsyncRead;
@@ -267,7 +268,7 @@ impl std::default::Default for Url {
 }
 
 impl std::str::FromStr for Url {
-    type Err = String;
+    type Err = CString;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let link: String = s.to_string();
@@ -282,6 +283,10 @@ impl std::str::FromStr for Url {
             match state {
                 State::Protocol => {
                     if value[index] == b'/' {
+                        /* 协议后必须紧跟两个斜杠, 且不能把斜杠后的首字符跳过. */
+                        if length <= index + 1 || value[index + 1] != b'/' {
+                            return Err(iceyee_error::c!(link));
+                        }
                         let protocol: String = String::from_utf8(buffer.to_vec())
                             .map_err(|e| iceyee_error::c!(e, link))?;
                         if !protocol.ends_with(":") {
@@ -576,7 +581,7 @@ impl Request {
     /// 解析数据.
     ///
     /// - @param timeout 超时, 可选, 默认1分钟.
-    pub async fn read_from<R>(mut input: R, timeout: Option<u64>) -> Result<Request, String>
+    pub async fn read_from<R>(mut input: R, timeout: Option<u64>) -> Result<Request, CString>
     where
         R: AsyncRead + Unpin,
     {
@@ -844,7 +849,7 @@ impl Response {
     /// 解析数据.
     ///
     /// - @param timeout 超时, 可选, 默认1分钟.
-    pub async fn read_from<R>(mut input: R, timeout: Option<u64>) -> Result<Response, String>
+    pub async fn read_from<R>(mut input: R, timeout: Option<u64>) -> Result<Response, CString>
     where
         R: AsyncRead + Unpin,
     {

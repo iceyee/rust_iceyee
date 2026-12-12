@@ -26,17 +26,17 @@ pub mod ss;
 /// - @param port 端口
 /// - @return
 ///   - true 端口可用
-///   - false 等待超时 (最长 60 秒, 每 500 毫秒探测一次)
+///   - false 等待超时 (最长 60 秒, 每 200 毫秒探测一次)
 pub async fn wait_port(port: u16) -> bool {
-    for _ in 0..120 {
+    const STEP: u64 = 200;
+    for _ in 0..(60_000 / STEP) {
         if tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .is_ok()
         {
             return true;
         }
-        iceyee_time::sleep(500).await;
+        iceyee_time::sleep(STEP).await;
     }
     return false;
 }
-

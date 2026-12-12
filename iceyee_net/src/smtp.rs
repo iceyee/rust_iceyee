@@ -9,6 +9,7 @@
 
 /* Use. */
 
+use iceyee_error::CString;
 use lettre::address::Address;
 use lettre::message::Message;
 use lettre::transport::smtp::authentication::Credentials;
@@ -49,7 +50,7 @@ impl MailAgent {
         to: &str,
         title: &str,
         body: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), CString> {
         let message = Message::builder()
             .sender(name.parse::<Address>().unwrap().into())
             .from(name.parse::<Address>().unwrap().into())

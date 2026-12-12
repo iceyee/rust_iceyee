@@ -8,13 +8,14 @@
 
 //! 客户端接口.
 
+pub use crate::http::Args;
 pub use crate::http::Request;
 pub use crate::http::Response;
+pub use crate::http::Url;
 
-use crate::http::Args;
-use crate::http::Url;
 use async_compression::tokio::bufread::GzipDecoder;
 use iceyee_encoder::Base64Encoder;
+use iceyee_error::CString;
 use iceyee_random::Random;
 use serde::Deserialize;
 use serde::Serialize;
@@ -47,7 +48,7 @@ pub trait Proxy: AsyncRead + AsyncWrite + Send + Sync + Unpin {
         target_host: &str,
         target_port: u16,
         using_ssl: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<(), CString>> + Send + 'b>>
     where
         'a: 'b;
 
@@ -103,6 +104,9 @@ impl ProxyInformation {
 }
 
 /// 封装代理.
+///
+/// 最后一个引用被释放时, 如果当前线程存在Tokio运行时, 会异步关闭底层连接;
+/// 没有运行时时则由底层socket自身的Drop完成资源回收.
 #[derive(Clone)]
 pub struct WrapProxy(pub Arc<TokioMutex<Box<dyn Proxy>>>);
 
@@ -110,9 +114,12 @@ impl Drop for WrapProxy {
     fn drop(&mut self) {
         if Arc::strong_count(&self.0) == 1 {
             let proxy = self.0.clone();
-            tokio::task::spawn(async move {
-                let _ = proxy.lock().await.close().await;
-            });
+            /* 有运行时时异步关闭; 无运行时时由底层socket的Drop关闭, 不再panic. */
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ = proxy.lock().await.close().await;
+                });
+            }
         }
     }
 }
@@ -141,7 +148,7 @@ impl Proxy for NoProxy {
         target_host: &str,
         target_port: u16,
         using_ssl: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<(), CString>> + Send + 'b>>
     where
         'a: 'b,
     {
@@ -246,7 +253,7 @@ impl Proxy for HttpProxy {
         target_host: &str,
         target_port: u16,
         using_ssl: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<(), CString>> + Send + 'b>>
     where
         'a: 'b,
     {
@@ -395,7 +402,7 @@ impl Proxy for Socks5Proxy {
         target_host: &str,
         target_port: u16,
         using_ssl: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<(), CString>> + Send + 'b>>
     where
         'a: 'b,
     {
@@ -858,7 +865,7 @@ impl HttpClient {
         }
         client.request.header.insert(
             "User-Agent".to_string(),
-            format!("ICEYEE/1 {}", Random::next() % 0xFFFFFFFF),
+            format!("ICEYEE/1 {}", Random::next_less_than(0xFFFFFFFF)),
         );
         return client;
     }
@@ -878,7 +885,7 @@ impl HttpClient {
         return self;
     }
 
-    pub fn set_url<S>(mut self, s: S) -> Result<Self, String>
+    pub fn set_url<S>(mut self, s: S) -> Result<Self, CString>
     where
         S: ToString,
     {
@@ -929,14 +936,13 @@ impl HttpClient {
         return self;
     }
 
+    /// 设置request header["X-Forwarded-For"].
+    ///
+    /// 默认没有这个. 如果传入参数None, 则使用随机ip.
     pub fn set_forwarded(mut self, s: Option<&str>) -> Self {
         if s.is_none() {
             let ip: String = format!(
-                "{}.{}.{}.{}, {}.{}.{}.{}",
-                Random::next_less_than(256),
-                Random::next_less_than(256),
-                Random::next_less_than(256),
-                Random::next_less_than(256),
+                "{}.{}.{}.{}",
                 Random::next_less_than(256),
                 Random::next_less_than(256),
                 Random::next_less_than(256),
@@ -973,15 +979,14 @@ impl HttpClient {
     /// 发送请求.
     ///
     /// @return
-    ///    - Response 返回响应.
-    ///    - String logger.
-    ///    - String Error.
+    ///    - (Response, String) 响应, logger.
+    ///    - CString Error.
     pub async fn send(
         mut self,
         mut proxy: Option<WrapProxy>,
-    ) -> Result<(Response, String), String> {
+    ) -> Result<(Response, String), CString> {
         if self.url.is_none() {
-            return Err(iceyee_error::c!("未设置url."));
+            return Err(iceyee_error::c!("未设置url"));
         }
         let t: i64 = iceyee_time::now();
         if proxy.is_none() {
@@ -1014,7 +1019,7 @@ impl HttpClient {
     async fn send_(
         &mut self,
         proxy: &mut tokio::sync::MutexGuard<'_, Box<dyn Proxy>>,
-    ) -> Result<Response, String> {
+    ) -> Result<Response, CString> {
         /* 1 连接. */
         if proxy.is_closed() {
             let url: &Url = self.url.as_ref().expect("NEVER");
@@ -1090,13 +1095,15 @@ impl HttpClient {
     /// 等效于如下代码.
     /// ```
     /// HttpClient::new()
+    ///     .set_verbose(false)
     ///     .set_url(url)?
     ///     .set_header("Connection", "close")
     ///     .send(None)
     ///     .await;
     /// ```
-    pub async fn get(url: &str) -> Result<(Response, String), String> {
+    pub async fn get(url: &str) -> Result<(Response, String), CString> {
         return HttpClient::new()
+            .set_verbose(false)
             .set_url(url)?
             .set_header("Connection", "close")
             .send(None)

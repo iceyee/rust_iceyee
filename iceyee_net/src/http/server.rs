@@ -21,14 +21,17 @@ pub mod component;
 
 /* Use. */
 
+pub use crate::http::Args;
 pub use crate::http::Request;
 pub use crate::http::Response;
 pub use crate::http::Status;
+pub use crate::http::Url;
 
 use crate::http::server::component::FileRouter;
 use crate::http::server::component::FilterHost;
 use async_compression::tokio::bufread::GzipEncoder;
 use iceyee_encoder::HexEncoder;
+use iceyee_error::CString;
 use iceyee_random::Random;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -82,58 +85,14 @@ pub trait Filter: Send + Sync {
     }
 
     /// 干活, 返回值决定是否放行.
-    ///
-    /// # Example
-    /// ```
-    /// fn do_filter<'a, 'b>(
-    ///     &'a self,
-    ///     context: &'b mut Context,
-    /// ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
-    /// where
-    ///     'a: 'b,
-    /// {
-    ///     return Box::pin(async {
-    ///         let _ = context;
-    ///         println!("hello world.");
-    ///         return Ok(true);
-    ///     });
-    /// }
-    /// ```
     fn do_filter<'a, 'b>(
         &'a self,
         context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<bool, CString>> + Send + 'b>>
     where
         'a: 'b;
 
     /// 当执行do_filter()时抛出异常, 则执行on_error(), 返回值同do_filter().
-    ///
-    /// # Example
-    /// ```
-    /// fn on_error<'a, 'b>(
-    ///     &'a self,
-    ///     context: &'b mut Context,
-    /// ) -> Pin<Box<dyn Future<Output = bool> + Send + 'b>>
-    /// where
-    ///     'a: 'b,
-    /// {
-    ///     return Box::pin(async {
-    ///         let e_message: String = context
-    ///             .e_message
-    ///             .as_ref()
-    ///             .expect("Context::e_message None")
-    ///             .clone();
-    ///         let a001: ResponseObject<bool> = ResponseObject {
-    ///             success: false,
-    ///             message: e_message.clone(),
-    ///             data: false,
-    ///         };
-    ///         R::write_json(&mut context.response, &a001);
-    ///         iceyee_logger::error!(context.id, e_message);
-    ///         return false;
-    ///     });
-    /// }
-    /// ```
     fn on_error<'a, 'b>(
         &'a self,
         context: &'b mut Context,
@@ -147,9 +106,11 @@ pub trait Filter: Send + Sync {
                 .as_ref()
                 .expect("Context::e_message None")
                 .clone();
+            context.response.status_code = 500;
+            context.response.status = "Internal Server Error".to_string();
             let a001: ResponseObject<bool> = ResponseObject {
                 success: false,
-                message: e_message.clone(),
+                message: "Internal Server Error".to_string(),
                 data: false,
             };
             R::write_json(&mut context.response, &a001);
@@ -200,32 +161,7 @@ pub trait Work: Send + Sync {
 
     /// do_work()抛出异常的时候执行on_error().
     ///
-    /// # Example
-    /// ```
-    /// fn on_error<'a, 'b>(
-    ///     &'a self,
-    ///     context: &'b mut Context,
-    /// ) -> Pin<Box<dyn Future<Output = ()> + Send + 'b>>
-    /// where
-    ///     'a: 'b,
-    /// {
-    ///     return Box::pin(async {
-    ///         let e_message: String = context
-    ///             .e_message
-    ///             .as_ref()
-    ///             .expect("Context::e_message None")
-    ///             .clone();
-    ///         let a001: ResponseObject<bool> = ResponseObject {
-    ///             success: false,
-    ///             message: e_message.clone(),
-    ///             data: false,
-    ///         };
-    ///         R::write_json(&mut context.response, &a001);
-    ///         iceyee_logger::error!(self.path(), context.id, e_message);
-    ///         return;
-    ///     });
-    /// }
-    /// ```
+    /// 默认实现返回HTTP 500和通用错误信息, 完整异常只写入服务端日志, 不向客户端泄露堆栈.
     fn on_error<'a, 'b>(
         &'a self,
         context: &'b mut Context,
@@ -239,9 +175,11 @@ pub trait Work: Send + Sync {
                 .as_ref()
                 .expect("Context::e_message None")
                 .clone();
+            context.response.status_code = 500;
+            context.response.status = "Internal Server Error".to_string();
             let a001: ResponseObject<bool> = ResponseObject {
                 success: false,
-                message: e_message.clone(),
+                message: "Internal Server Error".to_string(),
                 data: false,
             };
             R::write_json(&mut context.response, &a001);
@@ -528,10 +466,14 @@ impl HttpServer {
 }
 
 impl HttpServer {
-    /// 启动服务器.
+    /// 启动后台测试服务器.
     ///
-    /// - @return 改变状态, 使得服务器停止.
-    pub async fn test(mut self, address: &str, port: u16) -> Result<Arc<AtomicBool>, String> {
+    /// - @param address 监听地址, 例如`127.0.0.1`或`0.0.0.0`.
+    /// - @param port 监听端口, 传0时由操作系统分配空闲端口.
+    /// - @return 停止标志. 后台任务持续监听, 将该AtomicBool设为true即可请求停止.
+    ///
+    /// 监听器启动失败时返回Err; 已接受的连接在收到停止信号后按各自连接超时退出.
+    pub async fn test(mut self, address: &str, port: u16) -> Result<Arc<AtomicBool>, CString> {
         iceyee_logger::warn!("HTTPSERVER START AT", address, port);
         self.filters_before_work
             .push(self.filter_host.clone().wrap());
@@ -627,7 +569,7 @@ impl HttpServer {
     }
 
     /// 启动服务器.
-    pub async fn start(self, address: &str, port: u16) -> Result<(), String> {
+    pub async fn start(self, address: &str, port: u16) -> Result<(), CString> {
         let mut stop = Self::test(self, address, port).await?;
         println!("---- 输入[Ctrl+C]停止. ----");
         tokio::signal::ctrl_c().await.ok();

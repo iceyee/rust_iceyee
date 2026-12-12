@@ -9,40 +9,13 @@
 
 /* Use. */
 
-use std::process::Child;
+use iceyee_kit::DropChild;
 
 /* Enum. */
 
 /* Trait. */
 
 /* Struct. */
-
-/// 子进程的RAII包装, drop时自动kill并回收, 避免僵尸进程.
-pub struct DropChild(Option<Child>);
-
-impl DropChild {
-    fn new(child: Child) -> Self {
-        return DropChild(Some(child));
-    }
-
-    /// 立即结束子进程并回收, 效果等同于提前drop.
-    pub fn kill(mut self) {
-        self.terminate();
-    }
-
-    fn terminate(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            child.kill().ok();
-            child.wait().ok();
-        }
-    }
-}
-
-impl Drop for DropChild {
-    fn drop(&mut self) {
-        self.terminate();
-    }
-}
 
 /* Function. */
 

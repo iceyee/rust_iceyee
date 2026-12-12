@@ -73,3 +73,10 @@ pub async fn test_httpclient_repeated_use() {
         .await
         .expect("433");
 }
+
+#[test]
+pub fn test_drop_proxy_without_runtime() {
+    /* 没有Tokio运行时也不应panic, 底层socket由Drop负责关闭. */
+    drop(NoProxy::new().wrap());
+    return;
+}

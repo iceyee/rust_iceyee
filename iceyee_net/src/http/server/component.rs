@@ -14,6 +14,7 @@ use crate::http::server::Filter;
 use crate::http::server::R;
 use crate::http::Status;
 use iceyee_encoder::Base64Encoder;
+use iceyee_error::CString;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -123,7 +124,7 @@ impl Filter for FileRouter {
     fn do_filter<'a, 'b>(
         &'a self,
         context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<bool, CString>> + Send + 'b>>
     where
         'a: 'b,
     {
@@ -143,10 +144,10 @@ impl Filter for FileRouter {
             /* 解析符号链接, 并校验目标仍在根目录内. */
             let canonical_root = tokio::fs::canonicalize(&self.root)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| iceyee_error::c!(e))?;
             let canonical_path = tokio::fs::canonicalize(&path)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| iceyee_error::c!(e))?;
             if !canonical_path.starts_with(&canonical_root) {
                 R::write_status(
                     &mut context.response,
@@ -157,7 +158,7 @@ impl Filter for FileRouter {
             path = canonical_path.to_string_lossy().to_string();
             let metadata = tokio::fs::metadata(&path)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| iceyee_error::c!(e))?;
             if metadata.is_dir() {
                 R::write_status(
                     &mut context.response,
@@ -166,7 +167,9 @@ impl Filter for FileRouter {
             } else {
                 context.response.status_code = 200;
                 context.response.status = "OK".to_string();
-                context.response.body = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+                context.response.body = tokio::fs::read(&path)
+                    .await
+                    .map_err(|e| iceyee_error::c!(e))?;
                 let suffix: String = match path.rfind(".") {
                     Some(index) => path.clone().split_off(index),
                     None => "".to_string(),
@@ -177,24 +180,6 @@ impl Filter for FileRouter {
                 );
             }
             return Ok(true);
-        });
-    }
-
-    fn on_error<'a, 'b>(
-        &'a self,
-        context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'b>>
-    where
-        'a: 'b,
-    {
-        return Box::pin(async {
-            let e_message: String = context.e_message.as_ref().expect("e_message None").clone();
-            R::write_status(
-                &mut context.response,
-                Status::InternalServerError(Some(e_message.clone())),
-            );
-            iceyee_logger::info!(context.id, e_message);
-            return true;
         });
     }
 }
@@ -232,7 +217,7 @@ impl Filter for FilterHost {
     fn do_filter<'a, 'b>(
         &'a self,
         context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<bool, CString>> + Send + 'b>>
     where
         'a: 'b,
     {
@@ -313,12 +298,12 @@ impl Filter for FilterBasicAuth {
     fn do_filter<'a, 'b>(
         &'a self,
         context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<bool, CString>> + Send + 'b>>
     where
         'a: 'b,
     {
         return Box::pin(async {
-            // Authorization
+            /* Authorization */
             let auth: String = match context.request.header.get("Authorization") {
                 Some(auth) => {
                     if !auth.starts_with("Basic ") {
@@ -379,7 +364,7 @@ impl Filter for FilterCORS {
     fn do_filter<'a, 'b>(
         &'a self,
         context: &'b mut Context,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'b>>
+    ) -> Pin<Box<dyn Future<Output = Result<bool, CString>> + Send + 'b>>
     where
         'a: 'b,
     {
