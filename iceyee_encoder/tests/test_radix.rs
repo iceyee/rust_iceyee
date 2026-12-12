@@ -90,5 +90,30 @@ pub fn test_radix_encoder() {
     assert_eq!(RadixEncoder::u8_to_hex(0xFA), "FA");
     println!("0xFA u8_to_hex_ 0xFA");
     assert_eq!(RadixEncoder::u8_to_hex_(0xFA), "0xFA");
+    println!("测试string_to_u64的边界与溢出输入.");
+    assert_eq!(
+        RadixEncoder::string_to_u64("0xFFFFFFFFFFFFFFFF").expect("NEVER"),
+        u64::MAX
+    );
+    assert_eq!(
+        RadixEncoder::string_to_u64(&format!("0b{}", "1".repeat(64))).expect("NEVER"),
+        u64::MAX
+    );
+    assert_eq!(
+        RadixEncoder::string_to_u64("0o1777777777777777777777").expect("NEVER"),
+        u64::MAX
+    );
+    for input in [
+        "10000000000000000",
+        "0x10000000000000000",
+        "0o2000000000000000000000",
+        "0o10000000000000000000000",
+    ] {
+        assert!(
+            RadixEncoder::string_to_u64(input).is_err(),
+            "{input} 应该返回溢出错误"
+        );
+    }
+    assert!(RadixEncoder::string_to_u64(&format!("0b{}", "1".repeat(65))).is_err());
     return;
 }

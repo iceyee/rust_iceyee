@@ -62,7 +62,7 @@ fn test_hex_encoder() {
         ("0123456789", 0x0123456789),
         ("012_345_678_9", 0x0123456789),
         ("012_345_678 9", 0x0123456789),
-        ("1FFF_FFFF_FFFF_FFFF_FFFF", 0x1FFFFFFFFFFFFFFF),
+        ("1FFF_FFFF_FFFF_FFFF", 0x1FFFFFFFFFFFFFFF),
         ("0123456789abcdef", 0x0123456789ABCDEF),
         ("0123456789ABCDEF", 0x0123456789ABCDEF),
     ];
@@ -98,6 +98,17 @@ fn test_hex_encoder() {
         HexEncoder::decode_number(&"你".repeat(10)).map_err(|x| x.contains("出现未预期的字符")),
         Err(true)
     );
+    println!("测试decode_number的边界与溢出输入.");
+    assert_eq!(
+        HexEncoder::decode_number("FFFFFFFFFFFFFFFF").expect("NEVER"),
+        u64::MAX
+    );
+    for input in ["10000000000000000", "FFFF_FFFF_FFFF_FFFF_FFFF"] {
+        assert!(
+            HexEncoder::decode_number(input).is_err(),
+            "{input} 应该返回溢出错误"
+        );
+    }
     println!("测试encode_number与decode_number对称.");
     for x in [
         0u64,

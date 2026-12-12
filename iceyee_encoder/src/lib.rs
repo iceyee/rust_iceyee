@@ -4,12 +4,15 @@
 // *  Git: https://github.com/iceyee                *
 // **************************************************
 //
+
 /* clippy: 本crate风格是每个函数显式写return; 取模判断比is_multiple_of可读. */
 #![allow(clippy::manual_is_multiple_of, clippy::needless_return)]
 
 //! 编码器.
 
 /* Use. */
+
+use iceyee_error::CString;
 
 /* Base64字符表. */
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -98,7 +101,7 @@ impl Base64Encoder {
     ///
     /// - @exception 无效的长度.
     /// - @exception 出现未预期的字符.
-    pub fn decode(input: &str) -> Result<Vec<u8>, String> {
+    pub fn decode(input: &str) -> Result<Vec<u8>, CString> {
         let data: &[u8] = input.as_bytes();
         let length: usize = data.len();
         if length == 0 {
@@ -179,7 +182,7 @@ impl Base64Encoder {
     ///
     /// - @exception 无效的长度.
     /// - @exception 出现未预期的字符.
-    pub fn decode_url(input: &str) -> Result<Vec<u8>, String> {
+    pub fn decode_url(input: &str) -> Result<Vec<u8>, CString> {
         let data: &[u8] = input.as_bytes();
         let mut standard: Vec<u8> = Vec::with_capacity(data.len() + 4);
         for x in data {
@@ -228,7 +231,7 @@ impl HexEncoder {
     ///
     /// - @exception 无效的长度.
     /// - @exception 出现未预期的字符.
-    pub fn decode(input: &str) -> Result<Vec<u8>, String> {
+    pub fn decode(input: &str) -> Result<Vec<u8>, CString> {
         let data: &[u8] = input.as_bytes();
         let length: usize = data.len();
         if length % 2 != 0 {
@@ -276,9 +279,12 @@ impl HexEncoder {
 
     /// 解码64位整数.
     ///
-    /// - @exception 出现未预期的字符.
-    pub fn decode_number(input: &str) -> Result<u64, String> {
-        /* 去掉分隔符, 统一转小写, 再按字节截取(Vec截取不会panic). */
+    /// 输入可包含空格和下划线作为分隔符, 最多接受16个十六进制数字.
+    /// 超过u64可表示的范围时返回错误, 不会静默截断高位.
+    ///
+    /// - @exception 出现未预期的字符或数值溢出.
+    pub fn decode_number(input: &str) -> Result<u64, CString> {
+        /* 去掉分隔符并统一转小写, 再检查数字位数和运算结果是否溢出. */
         let mut input: Vec<u8> = input
             .as_bytes()
             .iter()
@@ -286,22 +292,22 @@ impl HexEncoder {
             .filter(|x| *x != b' ' && *x != b'_')
             .collect();
         input.make_ascii_lowercase();
-        input.truncate(16);
         let mut output: u64 = 0;
         for x in &input {
-            match x {
-                b'0'..=b'9' => {
-                    output <<= 4;
-                    output |= (x - b'0') as u64;
-                }
-                b'a'..=b'f' => {
-                    output <<= 4;
-                    output |= (x - b'a' + 10) as u64;
-                }
+            let digit: u64 = match x {
+                b'0'..=b'9' => (x - b'0') as u64,
+                b'a'..=b'f' => (x - b'a' + 10) as u64,
                 _ => {
                     return Err(iceyee_error::c!("出现未预期的字符"));
                 }
-            }
+            };
+            output = output
+                .checked_mul(16)
+                .and_then(|value| value.checked_add(digit))
+                .ok_or_else(|| iceyee_error::c!("数值溢出"))?;
+        }
+        if 16 < input.len() {
+            return Err(iceyee_error::c!("数值溢出"));
         }
         return Ok(output);
     }
@@ -335,15 +341,17 @@ impl RadixEncoder {
     /// 字符串转64位整数.
     ///
     /// 前缀0b/0o/0x不区分大小写, 没有前缀时按十六进制处理.
+    /// 输入可包含空格和下划线作为分隔符.
+    /// 超过64位二进制、22位八进制或16位十六进制数字, 以及运算结果溢出时返回错误.
     ///
-    /// - @exception 出现未预期的字符.
-    pub fn string_to_u64(input: &str) -> Result<u64, String> {
+    /// - @exception 出现未预期的字符或数值溢出.
+    pub fn string_to_u64(input: &str) -> Result<u64, CString> {
         enum Radix {
             Binary,
             Octal,
             Hexadecimal,
         }
-        /* 去掉分隔符, 统一转小写, 再按字节截取(Vec截取不会panic). */
+        /* 去掉分隔符并统一转小写, 再检查数字位数和运算结果是否溢出. */
         let mut input: Vec<u8> = input
             .as_bytes()
             .iter()
@@ -353,17 +361,26 @@ impl RadixEncoder {
         input.make_ascii_lowercase();
         let radix: Radix = if input.starts_with(b"0b") {
             input.drain(..2);
-            input.truncate(64);
+            if 64 < input.len() {
+                return Err(iceyee_error::c!("数值溢出"));
+            }
             Radix::Binary
         } else if input.starts_with(b"0o") {
             input.drain(..2);
-            input.truncate(22);
+            if 22 < input.len() {
+                return Err(iceyee_error::c!("数值溢出"));
+            }
             Radix::Octal
         } else if input.starts_with(b"0x") {
             input.drain(..2);
-            input.truncate(16);
+            if 16 < input.len() {
+                return Err(iceyee_error::c!("数值溢出"));
+            }
             Radix::Hexadecimal
         } else {
+            if 16 < input.len() {
+                return Err(iceyee_error::c!("数值溢出"));
+            }
             Radix::Hexadecimal
         };
         let mut output: u64 = 0;
@@ -372,8 +389,11 @@ impl RadixEncoder {
                 for x in &input {
                     match x {
                         b'0'..=b'1' => {
-                            output <<= 1;
-                            output |= (x - b'0') as u64;
+                            let digit = (x - b'0') as u64;
+                            output = output
+                                .checked_mul(2)
+                                .and_then(|value| value.checked_add(digit))
+                                .ok_or_else(|| iceyee_error::c!("数值溢出"))?;
                         }
                         _ => {
                             return Err(iceyee_error::c!("出现未预期的字符"));
@@ -385,8 +405,11 @@ impl RadixEncoder {
                 for x in &input {
                     match x {
                         b'0'..=b'7' => {
-                            output <<= 3;
-                            output |= (x - b'0') as u64;
+                            let digit = (x - b'0') as u64;
+                            output = output
+                                .checked_mul(8)
+                                .and_then(|value| value.checked_add(digit))
+                                .ok_or_else(|| iceyee_error::c!("数值溢出"))?;
                         }
                         _ => {
                             return Err(iceyee_error::c!("出现未预期的字符"));
@@ -398,12 +421,18 @@ impl RadixEncoder {
                 for x in &input {
                     match x {
                         b'0'..=b'9' => {
-                            output <<= 4;
-                            output |= (x - b'0') as u64;
+                            let digit = (x - b'0') as u64;
+                            output = output
+                                .checked_mul(16)
+                                .and_then(|value| value.checked_add(digit))
+                                .ok_or_else(|| iceyee_error::c!("数值溢出"))?;
                         }
                         b'a'..=b'f' => {
-                            output <<= 4;
-                            output |= (x - b'a' + 10) as u64;
+                            let digit = (x - b'a' + 10) as u64;
+                            output = output
+                                .checked_mul(16)
+                                .and_then(|value| value.checked_add(digit))
+                                .ok_or_else(|| iceyee_error::c!("数值溢出"))?;
                         }
                         _ => {
                             return Err(iceyee_error::c!("出现未预期的字符"));
@@ -460,7 +489,7 @@ impl UrlEncoder {
     ///
     /// - @exception 错误的格式.
     /// - @exception 内容不是UTF-8编码.
-    pub fn decode(cipher: &str) -> Result<String, String> {
+    pub fn decode(cipher: &str) -> Result<String, CString> {
         enum Status {
             Normal,
             High,
