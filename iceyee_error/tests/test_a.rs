@@ -4,18 +4,19 @@
 // *  Git: https://github.com/iceyee                *
 // **************************************************
 //
-// Use.
 
-// Enum.
+/* Use. */
 
-// Trait.
+/* Enum. */
 
-// Struct.
+/* Trait. */
 
-// Function.
+/* Struct. */
+
+/* Function. */
 
 #[test]
-pub fn a() {
+pub fn test_a() {
     println!("");
     let a001 = iceyee_error::a!();
     let a002 = iceyee_error::a!("hello world");
@@ -35,7 +36,5 @@ pub fn a() {
     println!("{}", a005);
     println!("继承异常, 无参数");
     println!("{}", a006);
-    println!("{}", iceyee_error::c!("hello world"));
-    println!("{}", iceyee_error::c!(1, 2, 3));
     return;
 }

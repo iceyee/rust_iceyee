@@ -10,7 +10,7 @@
 //! # Example
 //! ```
 //! #[test]
-//! pub fn a() {
+//! pub fn test_a() {
 //!     println!("");
 //!     let a001 = iceyee_error::a!();
 //!     let a002 = iceyee_error::a!("hello world");
@@ -30,6 +30,14 @@
 //!     println!("{}", a005);
 //!     println!("继承异常, 无参数");
 //!     println!("{}", a006);
+//!     return;
+//! }
+//!
+//! #[test]
+//! pub fn test_c() {
+//!     println!("");
+//!     println!("{}", iceyee_error::c!("hello world"));
+//!     println!("{}", iceyee_error::c!(1, 2, 3));
 //!     return;
 //! }
 //! ```
@@ -57,6 +65,16 @@
 //! ```
 
 /* Use. */
+
+/// 表示由`iceyee_error::a!()`创建的异常字符串.
+///
+/// 这是`String`的类型别名, 可以使用`String`提供的全部方法.
+pub type AString = String;
+
+/// 表示由`iceyee_error::c!()`创建的异常字符串, 包含调用时捕获的backtrace.
+///
+/// 这是`String`的类型别名, 可以使用`String`提供的全部方法.
+pub type CString = String;
 
 /* Enum. */
 
@@ -121,6 +139,10 @@ macro_rules! b {
 }
 
 /// 堆栈信息.
+///
+/// 返回的字符串包含调用时捕获的backtrace, 适合服务端日志和本地调试.
+/// 如果错误可能跨信任边界返回给HTTP客户端或外部用户, 应改用通用公开错误信息,
+/// 不要把本宏产生的完整内容直接暴露出去.
 ///
 /// @return [String]
 #[macro_export]
