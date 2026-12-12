@@ -408,7 +408,6 @@ impl Drop for Timer {
     /// 关闭定时器.
     fn drop(&mut self) {
         if Arc::get_mut(&mut self.thread_handles).is_some() {
-            println!("Timer::drop");
             self.stop.store(true, SeqCst);
         }
         return;
@@ -425,6 +424,9 @@ impl Timer {
     }
 
     /// 启动定时器.
+    ///
+    /// 仅在停止状态下执行操作: 清除stop标志并清理已经结束的调度句柄.
+    /// 定时器的运行与停止均依赖stop标志, 调用者应让任务尽快响应停止信号.
     pub async fn start(&self) {
         if !self.stop.load(SeqCst) {
             return;
@@ -434,12 +436,26 @@ impl Timer {
         return;
     }
 
-    /// 停止定时器并等待所有任务结束.
+    /// 停止定时器并等待所有已登记的调度任务结束, 最多等待60秒.
+    ///
+    /// 停止采用协作式取消: 本方法只负责设置 stop 标志, 不能强制终止任意Future.
+    /// 希望调用者在 perform 的实现中持续检查 stop 标志, 收到停止信号后尽快返回.
+    /// 如果任务内部还派生了其它Future, 也应把 stop 标志传递下去, 由它们自行结束.
+    ///
+    /// # Panics
+    ///
+    /// 等待超过60秒, 或已登记的调度任务在JoinHandle中返回异常时panic.
     pub async fn stop_and_wait(&self) {
-        let mut thread_handles = self.thread_handles.lock().await;
-        self.stop.store(true, SeqCst);
-        while let Some(handle) = thread_handles.pop() {
-            handle.await.expect("JoinHandle::await");
+        let wait = async {
+            let mut thread_handles = self.thread_handles.lock().await;
+            self.stop.store(true, SeqCst);
+            while let Some(handle) = thread_handles.pop() {
+                handle.await.expect("JoinHandle::await");
+            }
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(60), wait).await {
+            Ok(()) => {}
+            Err(_) => panic!("Timer::stop_and_wait 等待超过60秒"),
         }
         return;
     }
