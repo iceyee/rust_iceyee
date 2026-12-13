@@ -4,29 +4,30 @@
 // *  Git: https://github.com/iceyee                *
 // **************************************************
 //
-// Use.
 
-use iceyee_net::http::Status;
+/* Use. */
+
 use iceyee_net::http::client::HttpClient;
 use iceyee_net::http::client::NoProxy;
 use iceyee_net::http::client::Proxy;
+use iceyee_net::http::server::component::FilterBasicAuth;
+use iceyee_net::http::server::component::FilterCORS;
 use iceyee_net::http::server::Context;
 use iceyee_net::http::server::Filter;
 use iceyee_net::http::server::HttpServer;
-use iceyee_net::http::server::R;
 use iceyee_net::http::server::ResponseObject;
 use iceyee_net::http::server::Work;
-use iceyee_net::http::server::component::FilterBasicAuth;
-use iceyee_net::http::server::component::FilterCORS;
+use iceyee_net::http::server::R;
+use iceyee_net::http::Status;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering::SeqCst;
 
-// Enum.
+/* Enum. */
 
-// Trait.
+/* Trait. */
 
-// Struct.
+/* Struct. */
 
 struct WorkRedirect;
 impl Work for WorkRedirect {
@@ -130,12 +131,12 @@ impl Work for WorkJson {
     }
 }
 
-// Function.
+/* Function. */
 
 #[tokio::test]
 pub async fn test_first_work() {
     iceyee_logger::init(Some(iceyee_logger::Level::Debug), None, None).await;
-    let stop = HttpServer::new()
+    let (stop, is_break) = HttpServer::new()
         .set_root("/home/ljq")
         .set_connection_timeout(200)
         .add_filter_before_work(FilterCORS::new().allow_origin("*").wrap())
@@ -147,9 +148,6 @@ pub async fn test_first_work() {
         .test("localhost", 10877)
         .await
         .expect("HttpServer::test");
-    // let _ = HttpClient::get(false, "http://localhost:10877/first_work", "").await;
-    // let _ = HttpClient::get(false, "http://localhost:10877/error", "").await;
-    // let _ = HttpClient::get(false, "http://localhost:10877/json", "").await;
     let proxy = NoProxy::new().wrap();
     HttpClient::new()
         .set_verbose(false)
@@ -180,6 +178,8 @@ pub async fn test_first_work() {
         .await
         .expect("HttpClient::send");
     stop.store(true, SeqCst);
-    iceyee_time::sleep(300).await;
+    while !is_break.load(SeqCst) {
+        iceyee_time::sleep(100).await;
+    }
     return;
 }

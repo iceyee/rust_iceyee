@@ -473,7 +473,11 @@ impl HttpServer {
     /// - @return 停止标志. 后台任务持续监听, 将该AtomicBool设为true即可请求停止.
     ///
     /// 监听器启动失败时返回Err; 已接受的连接在收到停止信号后按各自连接超时退出.
-    pub async fn test(mut self, address: &str, port: u16) -> Result<Arc<AtomicBool>, CString> {
+    pub async fn test(
+        mut self,
+        address: &str,
+        port: u16,
+    ) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), CString> {
         iceyee_logger::warn!("HTTPSERVER START AT", address, port);
         self.filters_before_work
             .push(self.filter_host.clone().wrap());
@@ -482,9 +486,11 @@ impl HttpServer {
             .map_err(|e| iceyee_error::c!(e))?;
         let address = listener.local_addr().map_err(|e| iceyee_error::c!(e))?;
         let server = Arc::new(self);
-        let stop_1: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let stop_1 = Arc::new(AtomicBool::new(false));
         let stop_2 = stop_1.clone();
         let stop_3 = stop_1.clone();
+        let is_break_1 = Arc::new(AtomicBool::new(false));
+        let is_break_2 = is_break_1.clone();
         tokio::task::spawn(async move {
             let mut clean_t: i64 = iceyee_time::now();
             let stop = stop_1.clone();
@@ -497,6 +503,7 @@ impl HttpServer {
                             clean_t = iceyee_time::now();
                         }
                         if stop.load(SeqCst) {
+                            is_break_1.store(true, SeqCst);
                             break;
                         }
                         let stop = stop_1.clone();
@@ -565,19 +572,19 @@ impl HttpServer {
                 tcp.shutdown().await.ok();
             }
         });
-        return Ok(stop_3);
+        return Ok((stop_3, is_break_2));
     }
 
     /// 启动服务器.
     pub async fn start(self, address: &str, port: u16) -> Result<(), CString> {
-        let mut stop = Self::test(self, address, port).await?;
+        let (stop, is_break_2) = Self::test(self, address, port).await?;
         println!("---- 输入[Ctrl+C]停止. ----");
         tokio::signal::ctrl_c().await.ok();
         println!("---- 退出服务端. ----");
         stop.store(true, SeqCst);
         println!("---- 等待所有TCP处理完毕. ----");
         for _ in 0..600 {
-            if Arc::get_mut(&mut stop).is_none() {
+            while !is_break_2.load(SeqCst) {
                 iceyee_time::sleep(100).await;
             }
         }
