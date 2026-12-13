@@ -528,9 +528,11 @@ impl HttpServer {
                                         if e.contains("TimedOut") {
                                             iceyee_logger::debug!("超时断开连接", ip, id);
                                             break;
-                                        } else {
+                                        } else if !stop.load(SeqCst) {
                                             iceyee_logger::debug!("输入异常断开连接", ip, id);
                                             iceyee_logger::error!(e);
+                                            break;
+                                        } else {
                                             break;
                                         }
                                     }
