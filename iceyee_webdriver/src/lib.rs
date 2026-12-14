@@ -540,6 +540,16 @@ pub async fn text(driver: &WebDriver, css: &str, index: usize) -> WebDriverResul
     return Ok(get_element(driver, css, index).await?.text().await?);
 }
 
+/// 清除value.
+pub async fn clear_value(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("click_element", css);
+    }
+    let js = "document.querySelectorAll(arguments[0])[arguments[1]].value = '';";
+    driver.execute(js, vec![json!(css), json!(index)]).await?;
+    return Ok(());
+}
+
 /// 点击元素.
 pub async fn click(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
     if verbose() {
