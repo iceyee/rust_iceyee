@@ -129,18 +129,18 @@ impl Filter for FileRouter {
         'a: 'b,
     {
         return Box::pin(async move {
-            let mut path: String = if context.request.path == "/" {
-                self.root.clone() + "/index.html"
-            } else {
-                self.root.clone() + &context.request.path
-            };
-            if path.contains("..") {
+            if context.request.path.contains("..") {
                 R::write_status(
                     &mut context.response,
                     Status::Forbidden(Some("禁止访问上级目录".to_string())),
                 );
                 return Ok(true);
             }
+            let mut path = if context.request.path == "/" {
+                self.root.clone() + "/index.html"
+            } else {
+                self.root.clone() + &context.request.path
+            };
             /* 解析符号链接, 并校验目标仍在根目录内. */
             let canonical_root = tokio::fs::canonicalize(&self.root)
                 .await
