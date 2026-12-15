@@ -9,6 +9,8 @@
 
 /* Use. */
 
+pub use iceyee_kit_derive::ConstNew;
+
 use std::process::Child;
 
 /// 获取可变静态变量的引用.

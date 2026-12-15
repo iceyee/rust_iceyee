@@ -1,0 +1,23 @@
+# **************************************************
+# *  Author: Iceyee                                *
+# *  Mail: iceyee.studio@qq.com                    *
+# *  Git: https://github.com/iceyee                *
+# **************************************************
+#
+[package]
+name = "iceyee_kit_derive"
+version = "14.1.0"
+edition = "2024"
+
+description = "ConstNew derive macro for iceyee_kit."
+keywords = []
+license = "Apache-2.0"
+repository = "https://github.com/iceyee/rust_iceyee/tree/main/iceyee_kit/derive/"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = "2"
