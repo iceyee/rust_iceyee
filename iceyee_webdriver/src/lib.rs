@@ -15,6 +15,7 @@ use thirtyfour::common::capabilities::desiredcapabilities::Proxy as WebProxy;
 use thirtyfour::prelude::*;
 use tokio::io::AsyncWriteExt;
 
+static mut DISABLE_IMAGES: bool = false;
 static mut VERBOSE: bool = true;
 
 /* Enum. */
@@ -41,6 +42,12 @@ pub struct Rect {
 /// verbose默认是true.
 pub fn set_verbose(v: bool) {
     unsafe { VERBOSE = v };
+    return;
+}
+
+/// 禁止加载图片, 这个接口影响[open_browser], 默认是false.
+pub fn set_disable_images(v: bool) {
+    unsafe { DISABLE_IMAGES = v };
     return;
 }
 
@@ -105,6 +112,9 @@ pub async fn open_browser(
     options.add_experimental_option("excludeSwitches", vec!["enable-automation"])?;
     options.set_ignore_certificate_errors()?;
     options.set_no_sandbox()?;
+    if unsafe { DISABLE_IMAGES } {
+        options.add_arg("--blink-settings=imagesEnabled=false")?;
+    }
     if headless {
         options.set_headless()?;
         options.add_arg(&format!(
@@ -178,10 +188,10 @@ pub async fn set_rect_default(driver: &WebDriver) -> WebDriverResult<()> {
     let rect = screen(driver).await?;
     driver
         .set_window_rect(
-            0,
-            0,
-            rect.screen_width as u32 - 100,
-            rect.screen_height as u32 - 200,
+            rect.avail_left + 30,
+            rect.avail_top + 0,
+            rect.avail_width as u32 - 60,
+            rect.avail_height as u32 - 200,
         )
         .await?;
     return Ok(());
