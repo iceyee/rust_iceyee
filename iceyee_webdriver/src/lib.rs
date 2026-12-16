@@ -7,9 +7,15 @@
 
 /* Use. */
 
+use futures_util::StreamExt;
 use iceyee_kit::DropChild;
 use iceyee_random::Random;
 use serde_json::json;
+use std::sync::Once;
+use thirtyfour::cdp::domains::fetch;
+use thirtyfour::cdp::domains::network::ErrorReason;
+use thirtyfour::cdp::domains::network::ResourceType;
+use thirtyfour::cdp::events::RequestPaused;
 use thirtyfour::common::capabilities::desiredcapabilities::DesiredCapabilities;
 use thirtyfour::common::capabilities::desiredcapabilities::Proxy as WebProxy;
 use thirtyfour::prelude::*;
@@ -39,51 +45,130 @@ pub struct Rect {
 
 /* Function. */
 
-/// verbose默认是true.
-pub fn set_verbose(v: bool) {
-    unsafe { VERBOSE = v };
-    return;
-}
-
-/// 禁止加载图片, 这个接口影响[open_browser], 默认是false.
-pub fn set_disable_images(v: bool) {
-    unsafe { DISABLE_IMAGES = v };
-    return;
-}
-
-fn verbose() -> bool {
-    return unsafe { VERBOSE };
-}
-
-/// 随机挑一个当前空闲的端口, 最多尝试 10 次.
-fn pick_free_port() -> u16 {
-    for _ in 0..10 {
-        let port: u16 = Random::next_range(0xFFF..0xFFFF) as u16;
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
+/// 添加单个cookie.
+pub async fn add_cookie(
+    driver: &WebDriver,
+    key: &str,
+    value: &str,
+    domain: &str,
+) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("add_cookie", key, value, domain);
     }
-    panic!("pick_free_port: 连续 10 次随机端口都被占用");
+    let mut cookie = Cookie::new(key.to_string(), value.to_string());
+    cookie.set_domain(domain.to_string());
+    cookie.set_path("/");
+    cookie.set_same_site(SameSite::None);
+    return driver.add_cookie(cookie).await;
 }
 
-/// 启动 webdriver 子进程.
+/// 清除value.
+pub async fn clear_value(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("click_element", css);
+    }
+    let js = "document.querySelectorAll(arguments[0])[arguments[1]].value = '';";
+    driver.execute(js, vec![json!(css), json!(index)]).await?;
+    return Ok(());
+}
+
+/// 点击元素.
+pub async fn click(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("click_element", css);
+    }
+    let js = "document.querySelectorAll(arguments[0])[arguments[1]].click();";
+    driver.execute(js, vec![json!(css), json!(index)]).await?;
+    return Ok(());
+}
+
+/// @return $0用于http请求头cookie, $1用浏览器控制台直接写入cookie.
+pub async fn get_cookie(driver: &WebDriver) -> WebDriverResult<(String, String)> {
+    use std::fmt::Write as _;
+    let mut output_1: String = String::new();
+    let mut output_2: String = String::new();
+    for cookie in driver.get_all_cookies().await? {
+        write!(output_1, "{}={}; ", cookie.name, cookie.value).ok();
+        let name = cookie.name.replace('\\', "\\\\").replace('\'', "\\'");
+        let value = cookie.value.replace('\\', "\\\\").replace('\'', "\\'");
+        write!(
+            output_2,
+            "\r\ndocument.cookie='{}={}; path=/;' ",
+            name, value
+        )
+        .ok();
+    }
+    return Ok((output_1, output_2));
+}
+
+/// 使用css选择器取得单个元素.
+pub async fn get_element(
+    driver: &WebDriver,
+    css: &str,
+    index: usize,
+) -> WebDriverResult<WebElement> {
+    let elements = driver.find_all(By::Css(css)).await?;
+    let len = elements.len();
+    return elements.get(index).cloned().ok_or_else(|| {
+        thirtyfour::error::no_such_element(format!(
+            "索引越界: index={}, 元素数={}, css='{}'",
+            index, len, css
+        ))
+    });
+}
+
+/// 判断css选择器匹配的元素是否存在.
+pub async fn has_element(driver: &WebDriver, css: &str) -> WebDriverResult<bool> {
+    return Ok(!driver.find_all(By::Css(css)).await?.is_empty());
+}
+
+/// 拦截图片请求, 只放行URL包含白名单内容的图片.
 ///
-/// - @param port
-///   - None: 随机挑选端口
-///   - Some: 使用指定端口
-/// - @return $0 子进程的 RAII 守卫, drop 时自动 kill 并回收
-/// - @return $1 实际监听的端口
-pub fn start_webdriver(port: Option<u16>) -> (DropChild, u16) {
-    let port: u16 = match port {
-        Some(p) => p,
-        None => pick_free_port(),
-    };
-    let child = std::process::Command::new("webdriver")
-        .arg("--log-level=WARNING")
-        .arg(format!("--port={}", port))
-        .spawn()
-        .expect("start webdriver");
-    return (DropChild::new(child), port);
+/// 白名单为空时拦截全部图片, 每个driver只应调用一次.
+pub async fn intercept_images(driver: &WebDriver, white_list: &[&str]) -> WebDriverResult<()> {
+    let session = driver.cdp().connect().await?;
+    let mut requests = session.subscribe::<RequestPaused>().await?;
+    session
+        .send(fetch::Enable {
+            patterns: Some(vec![fetch::RequestPattern {
+                url_pattern: Some("*".to_string()),
+                resource_type: Some(ResourceType::Image),
+                request_stage: Some(fetch::RequestStage::Request),
+            }]),
+            handle_auth_requests: Some(false),
+        })
+        .await?;
+    let white_list: Vec<String> = white_list.iter().map(|x| x.to_string()).collect();
+    tokio::spawn(async move {
+        println!("测试点 985");
+        while let Some(event) = requests.next().await {
+            let url = event.request["url"].as_str().unwrap_or("").to_string();
+            let allowed = white_list.iter().any(|x| url.contains(x));
+            let result = if allowed {
+                session
+                    .send(fetch::ContinueRequest {
+                        request_id: event.request_id,
+                        url: None,
+                        method: None,
+                        post_data: None,
+                        headers: None,
+                    })
+                    .await
+            } else {
+                session
+                    .send(fetch::FailRequest {
+                        request_id: event.request_id,
+                        error_reason: ErrorReason::BlockedByClient,
+                    })
+                    .await
+            };
+            if let Err(error) = result {
+                iceyee_logger::error!(error);
+                break;
+            }
+        }
+    });
+    return Ok(());
 }
 
 /// 打开浏览器.
@@ -171,6 +256,132 @@ pub async fn open_browser(
         }
     }
     return Err(last.expect("NEVER"));
+}
+
+/// 随机挑一个当前空闲的端口, 最多尝试 10 次.
+fn pick_free_port() -> u16 {
+    for _ in 0..10 {
+        let port: u16 = Random::next_range(0xFFF..0xFFFF) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("pick_free_port: 连续 10 次随机端口都被占用");
+}
+
+/// 获取屏幕和窗口尺寸.
+///
+/// 返回值依次为screen.width、screen.height、window.outerWidth、window.outerHeight、
+/// window.innerWidth、window.innerHeight.
+pub async fn screen(driver: &WebDriver) -> WebDriverResult<Rect> {
+    let js = "return [\
+        screen.width, \
+        screen.height, \
+        window.outerWidth, \
+        window.outerHeight, \
+        window.innerWidth, \
+        window.innerHeight, \
+        screen.availLeft, \
+        screen.availTop, \
+        screen.availWidth, \
+        screen.availHeight \
+        ];";
+    let result = driver.execute(js, Vec::new()).await?;
+    let values = result.json();
+    let read = |index: usize, name: &str| -> WebDriverResult<i64> {
+        values
+            .get(index)
+            .and_then(|value| value.as_i64())
+            .ok_or_else(|| WebDriverError::FatalError(format!("无法读取{name}")))
+    };
+    let rect = Rect {
+        screen_width: read(0, "screen.width")?,
+        screen_height: read(1, "screen.height")?,
+        outer_width: read(2, "window.outerWidth")?,
+        outer_height: read(3, "window.outerHeight")?,
+        inner_width: read(4, "window.innerWidth")?,
+        inner_height: read(5, "window.innerHeight")?,
+        avail_left: read(6, "screen.availLeft")?,
+        avail_top: read(7, "screen.availTop")?,
+        avail_width: read(8, "screen.availWidth")?,
+        avail_height: read(9, "screen.availHeight")?,
+    };
+    return Ok(rect);
+}
+
+/// 滚动页面, 使CSS选择器命中的元素在水平和垂直方向尽可能居中.
+///
+/// 选择器没有命中目标, 或选择器本身无效时返回异常.
+pub async fn scroll(driver: &WebDriver, css: &str) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("scroll", css);
+    }
+    driver
+        .execute(
+            r#"
+                const element = document.querySelector(arguments[0]);
+                if (element === null) {
+                    throw new Error("CSS选择器未命中目标: " + arguments[0]);
+                }
+                element.scrollIntoView({
+                    behavior: "instant",
+                    block: "center",
+                    inline: "center"
+                });
+            "#,
+            vec![json!(css)],
+        )
+        .await?;
+    return Ok(());
+}
+
+/// 对元素输入.
+pub async fn send_keys(
+    driver: &WebDriver,
+    css: &str,
+    index: usize,
+    input: &str,
+) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("send_key", css);
+    }
+    get_element(driver, css, index)
+        .await?
+        .send_keys(input)
+        .await?;
+    return Ok(());
+}
+
+/// 先清空所有旧cookie，然后添加新的cookie.
+///
+/// - @param cookie 格式同http请求头的cookie.
+/// - @param domain
+pub async fn set_cookie(driver: &WebDriver, cookie: &str, domain: &str) -> WebDriverResult<()> {
+    if verbose() {
+        iceyee_logger::info!("set_cookie", cookie, domain);
+    }
+    driver.delete_all_cookies().await?;
+    for x in cookie.split(";") {
+        let mut y = x.splitn(2, "=");
+        if let Some(key) = y.next() {
+            let key = key.trim().to_string();
+            if let Some(value) = y.next() {
+                let value = value.trim().to_string();
+                let mut cookie = Cookie::new(key, value);
+                cookie.set_domain(domain.to_string());
+                cookie.set_path("/");
+                cookie.set_same_site(SameSite::None);
+                driver.add_cookie(cookie).await?;
+            }
+        }
+    }
+    return Ok(());
+}
+
+/// 禁止加载图片, 这个接口影响后面执行的[open_browser], 默认是false.
+pub fn set_disable_images(v: bool) {
+    unsafe { DISABLE_IMAGES = v };
+    return;
 }
 
 /// 按照默认设置窗口尺寸.
@@ -281,53 +492,6 @@ pub async fn set_rect_grid(
     return Ok(());
 }
 
-/// 设置窗口标题.
-pub async fn set_title(driver: &WebDriver, title: &str) -> WebDriverResult<()> {
-    let js = "document.title = arguments[0];";
-    driver.execute(js, vec![json!(title)]).await?;
-    return Ok(());
-}
-
-/// 获取屏幕和窗口尺寸.
-///
-/// 返回值依次为screen.width、screen.height、window.outerWidth、window.outerHeight、
-/// window.innerWidth、window.innerHeight.
-pub async fn screen(driver: &WebDriver) -> WebDriverResult<Rect> {
-    let js = "return [\
-        screen.width, \
-        screen.height, \
-        window.outerWidth, \
-        window.outerHeight, \
-        window.innerWidth, \
-        window.innerHeight, \
-        screen.availLeft, \
-        screen.availTop, \
-        screen.availWidth, \
-        screen.availHeight \
-        ];";
-    let result = driver.execute(js, Vec::new()).await?;
-    let values = result.json();
-    let read = |index: usize, name: &str| -> WebDriverResult<i64> {
-        values
-            .get(index)
-            .and_then(|value| value.as_i64())
-            .ok_or_else(|| WebDriverError::FatalError(format!("无法读取{name}")))
-    };
-    let rect = Rect {
-        screen_width: read(0, "screen.width")?,
-        screen_height: read(1, "screen.height")?,
-        outer_width: read(2, "window.outerWidth")?,
-        outer_height: read(3, "window.outerHeight")?,
-        inner_width: read(4, "window.innerWidth")?,
-        inner_height: read(5, "window.innerHeight")?,
-        avail_left: read(6, "screen.availLeft")?,
-        avail_top: read(7, "screen.availTop")?,
-        avail_width: read(8, "screen.availWidth")?,
-        avail_height: read(9, "screen.availHeight")?,
-    };
-    return Ok(rect);
-}
-
 /// 设置页面缩放比例.
 ///
 /// scale为80时表示设置成80%.
@@ -341,30 +505,135 @@ pub async fn set_scale(driver: &WebDriver, scale: usize) -> WebDriverResult<()> 
     return Ok(());
 }
 
-/// 滚动页面, 使CSS选择器命中的元素在水平和垂直方向尽可能居中.
-///
-/// 选择器没有命中目标, 或选择器本身无效时返回异常.
-pub async fn scroll(driver: &WebDriver, css: &str) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("scroll", css);
-    }
-    driver
-        .execute(
-            r#"
-                const element = document.querySelector(arguments[0]);
-                if (element === null) {
-                    throw new Error("CSS选择器未命中目标: " + arguments[0]);
-                }
-                element.scrollIntoView({
-                    behavior: "instant",
-                    block: "center",
-                    inline: "center"
-                });
-            "#,
-            vec![json!(css)],
-        )
-        .await?;
+/// 设置窗口标题.
+pub async fn set_title(driver: &WebDriver, title: &str) -> WebDriverResult<()> {
+    let js = "document.title = arguments[0];";
+    driver.execute(js, vec![json!(title)]).await?;
     return Ok(());
+}
+
+/// verbose默认是true.
+pub fn set_verbose(v: bool) {
+    unsafe { VERBOSE = v };
+    return;
+}
+
+/// 启动 webdriver 子进程.
+///
+/// - @param port
+///   - None: 随机挑选端口
+///   - Some: 使用指定端口
+/// - @return $0 子进程的 RAII 守卫, drop 时自动 kill 并回收
+/// - @return $1 实际监听的端口
+pub fn start_webdriver(port: Option<u16>) -> (DropChild, u16) {
+    static INIT_RUSTLS_PROVIDER: Once = Once::new();
+    INIT_RUSTLS_PROVIDER.call_once(|| {
+        rustls::crypto::aws_lc_rs::default_provider()
+            .install_default()
+            .ok();
+    });
+    let port: u16 = match port {
+        Some(p) => p,
+        None => pick_free_port(),
+    };
+    let child = std::process::Command::new("webdriver")
+        .arg("--log-level=WARNING")
+        .arg(format!("--port={}", port))
+        .spawn()
+        .expect("start webdriver");
+    return (DropChild::new(child), port);
+}
+
+/// 获取元素的文本.
+pub async fn text(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<String> {
+    if verbose() {
+        iceyee_logger::info!("text", css);
+    }
+    return Ok(get_element(driver, css, index).await?.text().await?);
+}
+
+fn verbose() -> bool {
+    return unsafe { VERBOSE };
+}
+
+/// 等待元素出现.
+///
+/// - @param css css选择器.
+/// - @param number 数量不低于number时返回.
+/// - @param t 等待超时，单位:秒.
+pub async fn wait_element(
+    driver: &WebDriver,
+    css: &str,
+    number: usize,
+    t: u64,
+) -> WebDriverResult<()> {
+    const STEP: u64 = 500;
+    if verbose() {
+        iceyee_logger::info!("wait_element", css, number, t);
+    }
+    let mut stdout = tokio::io::stdout();
+    for x in 0..(t * 1_000 / STEP) {
+        if x != 0 {
+            iceyee_time::sleep(STEP).await;
+        }
+        if verbose() {
+            stdout
+                .write_all(format!("\r{x}    ").as_bytes())
+                .await
+                .expect("Stdout::write_all");
+            stdout.flush().await.expect("Stdout::flush");
+        }
+        if number <= driver.find_all(By::Css(css)).await?.len() {
+            if verbose() {
+                stdout
+                    .write_all(b"\r    ")
+                    .await
+                    .expect("Stdout::write_all");
+                stdout.flush().await.expect("Stdout::flush");
+            }
+            return Ok(());
+        }
+    }
+    return Err(WebDriverError::Timeout("wait_element".to_string()));
+}
+
+/// 等待页面加载完毕.
+///
+/// - @param t 等待超时，单位:秒.
+pub async fn wait_ready(driver: &WebDriver, t: u64) -> WebDriverResult<()> {
+    const STEP: u64 = 500;
+    if verbose() {
+        iceyee_logger::info!("wait_ready", t);
+    }
+    let mut stdout = tokio::io::stdout();
+    for x in 0..(t * 1_000 / STEP) {
+        if x != 0 {
+            iceyee_time::sleep(STEP).await;
+        }
+        let state = driver
+            .execute("return document.readyState;", Vec::new())
+            .await?;
+        if state.json().as_str() == Some("complete") {
+            if verbose() {
+                stdout
+                    .write_all(b"\r    ")
+                    .await
+                    .expect("Stdout::write_all");
+                stdout.flush().await.expect("Stdout::flush");
+            }
+            return Ok(());
+        }
+        if verbose() {
+            stdout
+                .write_all(format!("\r{x}    ").as_bytes())
+                .await
+                .expect("Stdout::write_all");
+            stdout.flush().await.expect("Stdout::flush");
+        }
+    }
+    return Err(WebDriverError::Timeout(
+        "等待 document.readyState=complete 超时".to_string(),
+    ));
 }
 
 /// 等待URL变化.
@@ -455,212 +724,4 @@ pub async fn wait_url_equals(
         }
     }
     return Err(WebDriverError::Timeout("wait_url_equals".to_string()));
-}
-
-/// 等待页面加载完毕.
-///
-/// - @param t 等待超时，单位:秒.
-pub async fn wait_ready(driver: &WebDriver, t: u64) -> WebDriverResult<()> {
-    const STEP: u64 = 500;
-    if verbose() {
-        iceyee_logger::info!("wait_ready", t);
-    }
-    let mut stdout = tokio::io::stdout();
-    for x in 0..(t * 1_000 / STEP) {
-        if x != 0 {
-            iceyee_time::sleep(STEP).await;
-        }
-        let state = driver
-            .execute("return document.readyState;", Vec::new())
-            .await?;
-        if state.json().as_str() == Some("complete") {
-            if verbose() {
-                stdout
-                    .write_all(b"\r    ")
-                    .await
-                    .expect("Stdout::write_all");
-                stdout.flush().await.expect("Stdout::flush");
-            }
-            return Ok(());
-        }
-        if verbose() {
-            stdout
-                .write_all(format!("\r{x}    ").as_bytes())
-                .await
-                .expect("Stdout::write_all");
-            stdout.flush().await.expect("Stdout::flush");
-        }
-    }
-    return Err(WebDriverError::Timeout(
-        "等待 document.readyState=complete 超时".to_string(),
-    ));
-}
-
-/// 等待元素出现.
-///
-/// - @param css css选择器.
-/// - @param number 数量不低于number时返回.
-/// - @param t 等待超时，单位:秒.
-pub async fn wait_element(
-    driver: &WebDriver,
-    css: &str,
-    number: usize,
-    t: u64,
-) -> WebDriverResult<()> {
-    const STEP: u64 = 500;
-    if verbose() {
-        iceyee_logger::info!("wait_element", css, number, t);
-    }
-    let mut stdout = tokio::io::stdout();
-    for x in 0..(t * 1_000 / STEP) {
-        if x != 0 {
-            iceyee_time::sleep(STEP).await;
-        }
-        if verbose() {
-            stdout
-                .write_all(format!("\r{x}    ").as_bytes())
-                .await
-                .expect("Stdout::write_all");
-            stdout.flush().await.expect("Stdout::flush");
-        }
-        if number <= driver.find_all(By::Css(css)).await?.len() {
-            if verbose() {
-                stdout
-                    .write_all(b"\r    ")
-                    .await
-                    .expect("Stdout::write_all");
-                stdout.flush().await.expect("Stdout::flush");
-            }
-            return Ok(());
-        }
-    }
-    return Err(WebDriverError::Timeout("wait_element".to_string()));
-}
-
-/// 判断css选择器匹配的元素是否存在.
-pub async fn has_element(driver: &WebDriver, css: &str) -> WebDriverResult<bool> {
-    return Ok(!driver.find_all(By::Css(css)).await?.is_empty());
-}
-
-/// 获取元素的文本.
-pub async fn text(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<String> {
-    if verbose() {
-        iceyee_logger::info!("text", css);
-    }
-    return Ok(get_element(driver, css, index).await?.text().await?);
-}
-
-/// 清除value.
-pub async fn clear_value(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("click_element", css);
-    }
-    let js = "document.querySelectorAll(arguments[0])[arguments[1]].value = '';";
-    driver.execute(js, vec![json!(css), json!(index)]).await?;
-    return Ok(());
-}
-
-/// 点击元素.
-pub async fn click(driver: &WebDriver, css: &str, index: usize) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("click_element", css);
-    }
-    let js = "document.querySelectorAll(arguments[0])[arguments[1]].click();";
-    driver.execute(js, vec![json!(css), json!(index)]).await?;
-    return Ok(());
-}
-
-/// 对元素输入.
-pub async fn send_keys(
-    driver: &WebDriver,
-    css: &str,
-    index: usize,
-    input: &str,
-) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("send_key", css);
-    }
-    get_element(driver, css, index)
-        .await?
-        .send_keys(input)
-        .await?;
-    return Ok(());
-}
-
-/// 使用css选择器取得单个元素.
-pub async fn get_element(
-    driver: &WebDriver,
-    css: &str,
-    index: usize,
-) -> WebDriverResult<WebElement> {
-    let elements = driver.find_all(By::Css(css)).await?;
-    let len = elements.len();
-    return elements.get(index).cloned().ok_or_else(|| {
-        thirtyfour::error::no_such_element(format!(
-            "索引越界: index={}, 元素数={}, css='{}'",
-            index, len, css
-        ))
-    });
-}
-
-/// 添加单个cookie.
-pub async fn add_cookie(
-    driver: &WebDriver,
-    key: &str,
-    value: &str,
-    domain: &str,
-) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("add_cookie", key, value, domain);
-    }
-    let mut cookie = Cookie::new(key.to_string(), value.to_string());
-    cookie.set_domain(domain.to_string());
-    cookie.set_path("/");
-    cookie.set_same_site(SameSite::None);
-    return driver.add_cookie(cookie).await;
-}
-
-/// 先清空所有旧cookie，然后添加新的cookie.
-///
-/// - @param cookie 格式同http请求头的cookie.
-/// - @param domain
-pub async fn set_cookie(driver: &WebDriver, cookie: &str, domain: &str) -> WebDriverResult<()> {
-    if verbose() {
-        iceyee_logger::info!("set_cookie", cookie, domain);
-    }
-    driver.delete_all_cookies().await?;
-    for x in cookie.split(";") {
-        let mut y = x.splitn(2, "=");
-        if let Some(key) = y.next() {
-            let key = key.trim().to_string();
-            if let Some(value) = y.next() {
-                let value = value.trim().to_string();
-                let mut cookie = Cookie::new(key, value);
-                cookie.set_domain(domain.to_string());
-                cookie.set_path("/");
-                cookie.set_same_site(SameSite::None);
-                driver.add_cookie(cookie).await?;
-            }
-        }
-    }
-    return Ok(());
-}
-
-/// @return $0用于http请求头cookie, $1用浏览器控制台直接写入cookie.
-pub async fn get_cookie(driver: &WebDriver) -> WebDriverResult<(String, String)> {
-    use std::fmt::Write as _;
-    let mut output_1: String = String::new();
-    let mut output_2: String = String::new();
-    for cookie in driver.get_all_cookies().await? {
-        write!(output_1, "{}={}; ", cookie.name, cookie.value).ok();
-        let name = cookie.name.replace('\\', "\\\\").replace('\'', "\\'");
-        let value = cookie.value.replace('\\', "\\\\").replace('\'', "\\'");
-        write!(
-            output_2,
-            "\r\ndocument.cookie='{}={}; path=/;' ",
-            name, value
-        )
-        .ok();
-    }
-    return Ok((output_1, output_2));
 }
